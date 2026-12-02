@@ -77,6 +77,10 @@ Full map: **[CELL_WELD_MAP.md](CELL_WELD_MAP.md)** · code: `backend/app/welding
 
 Large binaries (`CMOS.BIN`, `ALL.PRM`, …) stay under `reference/` (gitignored).
 
+## Open-source motion stacks
+
+Ready Motoman / MoveIt / MotoROS2 downloads: [OPEN_SOURCE_YASKAWA.md](OPEN_SOURCE_YASKAWA.md).
+
 ## Agent index
 
 - **Weld / ARGF / WEAV map:** [CELL_WELD_MAP.md](CELL_WELD_MAP.md)
