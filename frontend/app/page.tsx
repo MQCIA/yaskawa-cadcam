@@ -13,16 +13,21 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
-import AxisSliders, { defaultJoints, type Joints } from "@/components/AxisSliders";
+import AxisSliders, { defaultJoints, fromJoints, toJoints, type Joints } from "@/components/AxisSliders";
 import { useI18n, LanguageToggle } from "@/lib/i18n";
 import type { SeamSegment } from "@/components/RobotWorkspace";
-import { analyzeCad, calculateIk } from "@/lib/api";
+import { analyzeCad } from "@/lib/api";
+import { nearestStation, RAIL_RANGE, railToCellMm } from "@/lib/cell";
+import { forwardKinematics } from "@/lib/kinematics";
 import { ROBOT_MODELS, POSITIONER_MODELS } from "@/lib/models";
 import {
   buildDemoProgram,
   sampleProgram,
   generateJbi,
-  waypointsToIkPoints,
+  hasTouchSense,
+  jointsAt,
+  solveProgram,
+  speedLabel,
   DEMO_MOUNT,
   LORCH_S8_SCHEDULES,
   WEAVE_FILES,
@@ -36,8 +41,6 @@ import {
 const RobotWorkspace = dynamic(() => import("@/components/RobotWorkspace"), {
   ssr: false,
 });
-
-const PLAYBACK_BASE_SEC = 12;
 
 type LeftTab = "workspace" | "welds" | "program";
 type Ribbon = "plan" | "settings" | "view";
@@ -58,7 +61,7 @@ export default function Home() {
   const [status, setStatus] = useState("");
 
   const [positionerId, setPositionerId] = useState<string | null>("turn_st1");
-  const [railTravel, setRailTravel] = useState(0);
+  const [railTravel, setRailTravel] = useState(DEMO_MOUNT[2]);
   const [stations, setStations] = useState([
     { tilt: 0, rotate: 0 },
     { tilt: 0, rotate: 0 },
@@ -69,7 +72,7 @@ export default function Home() {
   const [weaveNo, setWeaveNo] = useState(DEFAULT_WEAVE_NO);
   const [simT, setSimT] = useState(0);
   const [simPlaying, setSimPlaying] = useState(false);
-  const [simSpeed, setSimSpeed] = useState(1);
+  const [simSpeed, setSimSpeed] = useState(10);
 
   // Verbotics-style: joint jog is always available; ON until the user plays a plan.
   const [manualJog, setManualJog] = useState(true);
@@ -92,7 +95,7 @@ export default function Home() {
       if (lastRef.current == null) lastRef.current = ts;
       const dt = (ts - lastRef.current) / 1000;
       lastRef.current = ts;
-      setSimT((prev) => Math.min(1, prev + (dt * simSpeed) / PLAYBACK_BASE_SEC));
+      setSimT((prev) => Math.min(1, prev + (dt * simSpeed) / program.cycleSec));
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
@@ -112,13 +115,49 @@ export default function Home() {
     return cum.map((c) => c / program.cycleSec);
   }, [program]);
 
+  const activeModel = ROBOT_MODELS.find((m) => m.id === modelId);
+  const activePositioner = POSITIONER_MODELS.find((p) => p.id === positionerId);
+
+  const partStation = program ? nearestStation(program.mount) : 0;
+  const rotateDeg = stations[partStation].rotate;
+  const cell = useMemo(() => ({ railZ: railTravel, rotateDeg }), [railTravel, rotateDeg]);
+  const solution = useMemo(() => (program ? solveProgram(program, cell) : null), [program, cell]);
+
+  const sample = program ? sampleProgram(program, simT) : null;
+  const followPath = !manualJog && !!program;
+  // Where the path is out of reach the robot waits at the last point it could reach.
+  const shownJoints = useMemo(() => {
+    if (!followPath || !program || !solution) return joints;
+    const q = jointsAt(program, solution, simT);
+    if (q) return toJoints(q);
+    const at = sampleProgram(program, simT).segment;
+    const last = solution.joints.slice(0, at + 1).filter(Boolean).pop();
+    return last ? toJoints(last) : joints;
+  }, [followPath, program, solution, simT, joints]);
+  const tcpMm = forwardKinematics(fromJoints(shownJoints)).p.map((v) => (v * 1000).toFixed(0));
+  const arcOn = followPath && !!sample?.arcOn && !solution?.unreachable.length;
+
+  /** Why no job may be exported right now, or null. */
+  const exportBlock = !program || !solution
+    ? t("mobile.jbiEmpty")
+    : modelId !== "ma2010"
+    ? t("export.blockModel")
+    : activePositioner?.hasTilt
+    ? t("export.blockPositioner")
+    : solution.unreachable.length
+    ? t("export.blockReach", {
+        n: solution.unreachable.length,
+        first: solution.unreachable[0],
+      })
+    : null;
+
   function makeProgram(cond: number) {
     const prog = buildDemoProgram(DEMO_MOUNT, cond);
     setProgram(prog);
     setSimT(0);
     setSimPlaying(false);
     setModelId("ma2010");
-    setRailTravel(Math.max(-1.6, Math.min(1.6, DEMO_MOUNT[2])));
+    setRailTravel(DEMO_MOUNT[2]);
     setStation(0, { rotate: 0 });
     setLeftTab("welds");
     setStatus(
@@ -153,7 +192,7 @@ export default function Home() {
     setLeftTab("program");
     setStatus(
       t("status.planDone", {
-        collision: planned.meta?.collisionFree ? t("arcnc.yes") : t("arcnc.no"),
+        collision: solveProgram(planned, cell).tcpClear ? t("arcnc.yes") : t("arcnc.no"),
       }),
     );
   }
@@ -185,36 +224,23 @@ export default function Home() {
     if (program) makeProgram(c);
   }
 
-  async function downloadJbi() {
-    if (!program) return;
-    const stIdx = selectedStation ?? 0;
-    const stationAngle = stations[stIdx]?.rotate ?? 0;
-    let jointAnglesDeg: number[][] | undefined;
-    try {
-      setStatus(t("status.exportIk"));
-      const ik = await calculateIk(waypointsToIkPoints(program));
-      if (ik?.all_reachable && Array.isArray(ik.joint_angles_deg)) {
-        jointAnglesDeg = ik.joint_angles_deg as number[][];
-      }
-    } catch {
-      // Backend offline — fall back to local RECTAN review export.
+  function downloadJbi() {
+    if (exportBlock || !program || !solution) {
+      setStatus(exportBlock ?? "");
+      return;
     }
-    const text = generateJbi(program, {
-      stationDeg: stationAngle,
-      jointAnglesDeg,
-      weaveNo,
-    });
-    const blob = new Blob([text], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
+    const text = generateJbi(program, solution, cell, { weaveNo });
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `${program.name}.JBI`;
     a.click();
     URL.revokeObjectURL(url);
+    const n = program.waypoints.filter((w) => w.kind !== "sense").length;
     setStatus(
-      jointAnglesDeg
-        ? t("status.exportPulse", { n: jointAnglesDeg.length })
-        : t("status.exportRectan"),
+      solution.tcpClear && solution.singularitySafe
+        ? t("status.exportPulse", { n })
+        : t("status.exportWarn", { n }),
     );
   }
 
@@ -231,6 +257,13 @@ export default function Home() {
       setSimPlaying(false);
       setManualJog(true);
     }
+  }
+
+  function takeJog() {
+    setJoints(shownJoints);
+    setSimPlaying(false);
+    setManualJog(true);
+    setStatus(t("status.jogOn"));
   }
 
   function homeJoints() {
@@ -276,28 +309,23 @@ export default function Home() {
     }
   }
 
-  const activeModel = ROBOT_MODELS.find((m) => m.id === modelId);
-  const activePositioner = POSITIONER_MODELS.find((p) => p.id === positionerId);
-  const sample = program ? sampleProgram(program, simT) : null;
   const curWp = program && sample ? program.waypoints[sample.wpIndex] : null;
   const instruction = curWp
-    ? `${curWp.move} ${curWp.id}  ${curWp.speedLabel}${curWp.tag ? "  " + curWp.tag : ""}`
+    ? `${curWp.move} ${curWp.id}  ${speedLabel(curWp)}${curWp.tag ? "  " + curWp.tag : ""}`
     : "—";
 
   const jbiPreview = useMemo(() => {
-    if (!program) return "";
-    const stIdx = selectedStation ?? 0;
-    return generateJbi(program, {
-      stationDeg: stations[stIdx]?.rotate ?? 0,
-      weaveNo,
-    });
-  }, [program, selectedStation, stations, weaveNo]);
+    if (exportBlock || !program || !solution) return "";
+    return generateJbi(program, solution, cell, { weaveNo });
+  }, [exportBlock, program, solution, cell, weaveNo]);
 
   const activeSchedule =
     LORCH_S8_SCHEDULES.find((s) => s.condition === weldCondition) ?? LORCH_S8_SCHEDULES[0];
 
   const robotStatus = manualJog
     ? { ok: true, label: t("robot.statusManual") }
+    : solution?.unreachable.length
+    ? { ok: false, label: t("robot.statusUnreachable", { n: solution.unreachable.length }) }
     : program
     ? { ok: true, label: t("robot.statusPath") }
     : { ok: true, label: t("robot.statusIdle") };
@@ -435,7 +463,7 @@ export default function Home() {
               <button
                 onClick={() => {
                   setMobileTab("jbi");
-                  void downloadJbi();
+                  downloadJbi();
                 }}
                 className={btnRibbon}
                 disabled={!program}
@@ -456,8 +484,8 @@ export default function Home() {
                 >
                   {LORCH_S8_SCHEDULES.map((s) => (
                     <option key={s.condition} value={s.condition}>
-                      ARGF{s.job} — {s.currentA}A / {s.voltageV.toFixed(1)}V / {s.travelCmMin}{" "}
-                      cm/min
+                      ARGF{s.job} — {s.currentA}A / {s.voltageV.toFixed(1)}V /{" "}
+                      {s.travelMmS.toFixed(1)} mm/s
                     </option>
                   ))}
                 </select>
@@ -525,11 +553,11 @@ export default function Home() {
         {[
           ["arcnc.cad", !!program],
           ["arcnc.detect", !!program],
-          ["arcnc.plan", !!program?.meta?.collisionFree],
-          ["arcnc.sense", !!program?.meta?.touchSense],
+          ["arcnc.plan", !!solution?.tcpClear && !solution.unreachable.length],
+          ["arcnc.sense", !!program && hasTouchSense(program)],
           ["arcnc.sim", simT > 0 || simPlaying],
-          ["arcnc.export", !!program],
-          ["arcnc.jbi", !!program],
+          ["arcnc.export", !exportBlock],
+          ["arcnc.jbi", !exportBlock],
         ].map(([key, done], i) => (
           <span
             key={String(key)}
@@ -575,15 +603,15 @@ export default function Home() {
                   <span className="shrink-0">{t("mobile.railBs1")}</span>
                   <input
                     type="range"
-                    min={-1.6}
-                    max={1.6}
+                    min={RAIL_RANGE[0]}
+                    max={RAIL_RANGE[1]}
                     step={0.01}
                     value={railTravel}
                     onChange={(e) => setRailTravel(Number(e.target.value))}
                     className="touch-range touch-pan-y ml-auto min-w-0 flex-1 accent-[#e87722]"
                   />
                   <span className="w-12 text-right font-mono text-[10px]">
-                    {railTravel.toFixed(2)}m
+                    {(railToCellMm(railTravel) / 1000).toFixed(2)}m
                   </span>
                 </div>
                 {[0, 1].map((i) => (
@@ -638,7 +666,7 @@ export default function Home() {
                       {LORCH_S8_SCHEDULES.map((s) => (
                         <option key={s.condition} value={s.condition}>
                           Motoweld ARGF{s.job} · {s.currentA}A / {s.voltageV.toFixed(1)}V · V=
-                          {s.travelCmMin}
+                          {s.travelMmS.toFixed(1)} mm/s
                         </option>
                       ))}
                     </select>
@@ -693,7 +721,9 @@ export default function Home() {
                           setSimT(wpProgress[i] ?? 0);
                         }}
                         className={`flex w-full items-center gap-2 rounded px-2 py-0.5 text-left ${
-                          sample && i === sample.wpIndex
+                          solution?.joints[i] === null
+                            ? "bg-red-50 text-red-700"
+                            : sample && i === sample.wpIndex
                             ? "bg-[#fff1e6] text-[#e87722]"
                             : "text-slate-700 hover:bg-slate-100"
                         }`}
@@ -703,7 +733,7 @@ export default function Home() {
                         <span className="w-14 truncate text-[10px] uppercase text-slate-400">
                           {t(`program.kind.${wp.kind}`)}
                         </span>
-                        <span className="flex-1 truncate">{wp.speedLabel}</span>
+                        <span className="flex-1 truncate">{speedLabel(wp)}</span>
                         <span className={wp.tag === "TOUCH" ? "text-blue-600" : "text-orange-600"}>
                           {wp.tag === "TOUCH" ? t("welds.tagTouch") : wp.tag ?? ""}
                         </span>
@@ -789,14 +819,14 @@ export default function Home() {
           <div className="relative min-h-0 flex-1 touch-none">
             <RobotWorkspace
               modelId={modelId}
-              joints={joints}
+              joints={shownJoints}
               seams={seams}
               positionerId={positionerId}
               railTravel={railTravel}
               stations={stations}
               program={program}
               simT={simT}
-              manualJog={manualJog}
+              arcOn={arcOn}
             />
 
             {program && sample && (
@@ -807,10 +837,10 @@ export default function Home() {
                 <div className="flex items-center gap-2">
                   <span
                     className={`inline-block h-2 w-2 rounded-full ${
-                      sample.arcOn ? "animate-pulse bg-orange-400" : "bg-slate-200"
+                      arcOn ? "animate-pulse bg-orange-400" : "bg-slate-200"
                     }`}
                   />
-                  ARC {sample.arcOn ? "ON" : "OFF"}
+                  ARC {arcOn ? "ON" : "OFF"}
                   <span className="text-slate-500">·</span>
                   {sample.elapsedSec.toFixed(1)}/{program.cycleSec.toFixed(1)}s
                 </div>
@@ -908,10 +938,10 @@ export default function Home() {
               onChange={(e) => setSimSpeed(Number(e.target.value))}
               className="rounded bg-slate-100 px-2 py-1 text-xs"
             >
-              <option value={0.5}>0.5×</option>
               <option value={1}>1×</option>
-              <option value={2}>2×</option>
-              <option value={4}>4×</option>
+              <option value={5}>5×</option>
+              <option value={10}>10×</option>
+              <option value={20}>20×</option>
             </select>
             <input
               type="range"
@@ -939,7 +969,7 @@ export default function Home() {
           <div className="border-b border-slate-200 px-3 py-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-slate-700">{t("robot.title")}</div>
             <div className="text-[10px] text-slate-500">
-              {activeModel?.label ?? "AR2010"} · {t("robot.jointJog")}
+              {activeModel?.label ?? modelId} · {t("robot.jointJog")}
             </div>
           </div>
 
@@ -959,31 +989,23 @@ export default function Home() {
               <button onClick={zeroJoints} className={`${btnGhost} flex-1 !py-1 text-xs`}>{t("robot.zero")}</button>
               {!manualJog && (
                 <button
-                  onClick={() => {
-                    setSimPlaying(false);
-                    setManualJog(true);
-                    setStatus(t("status.jogOn"));
-                  }}
+                  onClick={takeJog}
                   className={`${btnPrimary} flex-1 !py-1 text-xs`}
                 >{t("robot.takeJog")}</button>
               )}
             </div>
 
             <div className="mb-1 text-[10px] font-semibold uppercase text-slate-500">{t("robot.joints")}</div>
-            <AxisSliders joints={joints} onChange={onJointsChange} />
+            <AxisSliders joints={shownJoints} onChange={onJointsChange} />
 
             <div className="mb-1 mt-4 text-[10px] font-semibold uppercase text-slate-500">{t("robot.tool")}</div>
             <dl className="grid grid-cols-[1fr_auto] gap-x-2 gap-y-0.5 font-mono text-[11px] text-slate-700">
               <dt className="text-slate-500">{t("robot.frame")}</dt>
               <dd>{t("robot.frameWorld")}</dd>
               <dt className="text-slate-500">{t("robot.tcp")}</dt>
-              <dd>
-                {sample
-                  ? `${sample.pos[0].toFixed(3)}, ${sample.pos[1].toFixed(3)}, ${sample.pos[2].toFixed(3)}`
-                  : "—"}
-              </dd>
+              <dd>{tcpMm.join(", ")}</dd>
               <dt className="text-slate-500">{t("robot.rail")}</dt>
-              <dd>{railTravel.toFixed(3)} m</dd>
+              <dd>{railToCellMm(railTravel).toFixed(0)} mm</dd>
             </dl>
 
             <div className="mb-1 mt-4 text-[10px] font-semibold uppercase text-slate-500">{t("robot.status")}</div>
@@ -997,7 +1019,7 @@ export default function Home() {
               {robotStatus.ok ? "●" : "⚠"} {robotStatus.label}
             </div>
 
-            {program?.meta && (
+            {program && solution && (
               <div className="mt-3 rounded border border-slate-200 bg-slate-50 p-2">
                 <div className="mb-1.5 text-[10px] font-semibold uppercase text-slate-500">
                   {t("arcnc.planner")}
@@ -1005,10 +1027,11 @@ export default function Home() {
                 <ul className="space-y-1 text-[11px]">
                   {(
                     [
-                      ["arcnc.collisionFree", program.meta.collisionFree],
-                      ["arcnc.touchSense", program.meta.touchSense],
-                      ["arcnc.sequence", program.meta.sequenceOptimized],
-                      ["arcnc.singularity", program.meta.singularitySafe],
+                      ["arcnc.reachable", !solution.unreachable.length],
+                      ["arcnc.collisionFree", solution.tcpClear],
+                      ["arcnc.touchSense", hasTouchSense(program)],
+                      ["arcnc.sequence", program.sequenceOptimized],
+                      ["arcnc.singularity", solution.singularitySafe],
                     ] as const
                   ).map(([k, ok]) => (
                     <li key={k} className="flex items-center justify-between gap-2">
@@ -1030,12 +1053,14 @@ export default function Home() {
                 <button
                   key={n}
                   type="button"
+                  disabled={n > 2}
+                  title={n > 2 ? t("workspace.stationNotModelled") : undefined}
                   onClick={() => {
                     if (n <= 2) setSelectedStation((n - 1) as 0 | 1);
                     setMobileTab("cad");
                     setLeftTab("workspace");
                   }}
-                  className={`rounded border px-2.5 py-2 text-xs font-semibold ${
+                  className={`rounded border px-2.5 py-2 text-xs font-semibold disabled:opacity-40 ${
                     selectedStation === n - 1
                       ? "border-[#e87722] bg-orange-50 text-[#e87722]"
                       : "border-slate-200 text-slate-600"
@@ -1069,20 +1094,20 @@ export default function Home() {
             </div>
             <button
               type="button"
-              onClick={() => void downloadJbi()}
-              disabled={!program}
+              onClick={downloadJbi}
+              disabled={!!exportBlock}
               className={`${btnPrimary} !px-3 !py-2 text-xs`}
             >
               {t("mobile.jbiDownload")}
             </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-2">
-            {program ? (
+            {!exportBlock ? (
               <pre className="overflow-x-auto whitespace-pre rounded border border-slate-200 bg-[#0f172a] p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
                 {jbiPreview}
               </pre>
             ) : (
-              <p className="px-1 text-xs text-slate-500">{t("mobile.jbiEmpty")}</p>
+              <p className="px-1 text-xs text-slate-500">{exportBlock}</p>
             )}
           </div>
         </aside>

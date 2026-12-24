@@ -1,18 +1,19 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n";
+import { LIMITS_DEG } from "@/lib/kinematics";
 
 export const AXES = ["S", "L", "U", "R", "B", "T"] as const;
 export type Joints = Record<(typeof AXES)[number], number>;
 
-const LIMITS: Record<(typeof AXES)[number], [number, number]> = {
-  S: [-170, 170],
-  L: [-90, 155],
-  U: [-175, 250],
-  R: [-180, 180],
-  B: [-135, 135],
-  T: [-360, 360],
-};
+const LIMITS = Object.fromEntries(AXES.map((a, i) => [a, LIMITS_DEG[i]])) as Record<
+  (typeof AXES)[number],
+  [number, number]
+>;
+
+export const toJoints = (q: number[]): Joints =>
+  Object.fromEntries(AXES.map((a, i) => [a, q[i]])) as Joints;
+export const fromJoints = (j: Joints): number[] => AXES.map((a) => j[a]);
 
 export function defaultJoints(): Joints {
   return { S: 0, L: 0, U: 0, R: 0, B: 0, T: 0 };

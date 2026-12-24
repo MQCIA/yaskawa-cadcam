@@ -18,10 +18,10 @@ export type Dict = Record<string, string>;
 const pl: Dict = {
   // App chrome
   "app.title": "Yaskawa Nawigator Spawania",
-  "app.subtitle": "DX200 · AR2010 · H1000D · Lorch S8",
+  "app.subtitle": "DX200 · MA2010 · RECT-X · TURN ST1 · Motoweld",
   "app.styleHint": "UI w stylu Verbotics Weld",
   "app.warning":
-    "⚠ Prototyp — kinematyka / kolizje / parametry spoiny są orientacyjne. Weryfikuj w MotoSim przed realnym stanowiskiem.",
+    "⚠ Prototyp — kinematyka robota i toru pochodzi ze sterownika, ale położenie ST1/ST2, kolizje ramienia i parametry spoiny nie są potwierdzone. Weryfikuj w MotoSim.",
 
   // Header
   "header.newProject": "Nowy projekt / Demo",
@@ -122,15 +122,15 @@ const pl: Dict = {
   "robot.joints": "Osie",
   "robot.tool": "Narzędzie",
   "robot.frame": "Układ",
-  "robot.frameWorld": "Świat",
+  "robot.frameWorld": "Robot (mm)",
   "robot.tcp": "TCP",
-  "robot.rail": "Szyna",
+  "robot.rail": "Tor BS1 (X komórki)",
   "robot.status": "Status",
   "robot.statusManual": "OK (ręczny jog)",
   "robot.statusPath": "OK (ścieżka)",
   "robot.statusIdle": "OK",
   "robot.help":
-    "Przesuwaj S/L/U/R/B/T, żeby ręcznie ruszać AR2010 (jak panel Robot w Verbotics Weld). Odtwórz przełącza na IK ścieżki. Baza / Zero zerują osie.",
+    "Przesuwaj S/L/U/R/B/T, żeby ręcznie ruszać robotem w limitach MA2010. Odtwórz przełącza na ścieżkę; suwaki pokazują wtedy te same osie, które trafiają do .JBI.",
 
   // Axis help
   "axis.S": "Obrót podstawy",
@@ -149,7 +149,8 @@ const pl: Dict = {
   "status.identifyExisting":
     "Wykryj spoiny: spoina z {n} punktami już jest w projekcie.",
   "status.planNeedPart": "Zaimportuj / załaduj część przed planowaniem.",
-  "status.planDone": "Plan ruchu gotowy · bez kolizji: {collision}. Otwórz Program i naciśnij Odtwórz.",
+  "status.planDone":
+    "Plan ruchu gotowy · tor TCP bez kolizji: {collision}. Otwórz Program i naciśnij Odtwórz.",
   "status.home": "Robot → pozycja bazowa (wszystkie osie 0°).",
   "status.zero": "Robot → Zero (wszystkie wartości osi = 0°).",
   "status.jogOn": "Ręczny ruch osi WŁĄCZONY.",
@@ -157,10 +158,14 @@ const pl: Dict = {
   "status.imported": "Zaimportowano {name}: {n} kandydat(ów) spoiny.",
   "status.cadFallback":
     "Backend CAD niedostępny ({err}). Załadowano demo T-fillet.",
-  "status.exportIk": "Liczenie IK → eksport PULSE…",
+  "robot.statusUnreachable": "Poza zasięgiem: {n} pkt",
+  "arcnc.reachable": "Wszystkie punkty w zasięgu",
+  "status.exportWarn": "Wyeksportowano .JBI ({n} punktów), ale planer zgłasza kolizję TCP lub osobliwość. Popraw przed użyciem.",
+  "export.blockModel": "Eksport tylko dla MA2010 — dla innych modeli brak przelicznika impulsów.",
+  "export.blockPositioner": "Eksport zablokowany: ST1/ST2 to pozycjoner jednoosiowy (TURN-1), wybrany ma pochylenie.",
+  "export.blockReach": "Eksport zablokowany: {n} pkt poza zasięgiem (pierwszy {first}). Przesuń tor lub obróć stół.",
+  "workspace.stationNotModelled": "Stanowisko nie jest odwzorowane w scenie",
   "status.exportPulse": "Wyeksportowano PULSE .JBI ({n} punktów). Sprawdź w MotoSim.",
-  "status.exportRectan":
-    "Wyeksportowano RECTAN review .JBI (brak IK / backend). EC/BC w impulsach komórki.",
   "arcnc.workflow": "Przepływ ArcNC",
   "arcnc.cad": "1. CAD",
   "arcnc.detect": "2. Spoiny",
@@ -169,7 +174,7 @@ const pl: Dict = {
   "arcnc.sim": "5. Symulacja",
   "arcnc.export": "6. Kod",
   "arcnc.planner": "Wynik planera",
-  "arcnc.collisionFree": "Bez kolizji",
+  "arcnc.collisionFree": "Tor TCP bez kolizji",
   "arcnc.touchSense": "TouchSense",
   "arcnc.sequence": "Sekwencja zoptymalizowana",
   "arcnc.singularity": "Bez singularności",
@@ -181,7 +186,8 @@ const pl: Dict = {
   "program.kind.weld": "Spoina",
   "program.kind.approach": "Dojazd",
   "status.sequenceOptimized": "Zoptymalizowano kolejność spawania.",
-  "status.touchSenseAdded": "Dodano punkty TouchSense przed spoiną.",
+  "status.touchSenseAdded":
+    "Dodano punkty TouchSense (tylko symulacja — zrzut sterownika nie zawiera instrukcji szukania).",
   "arcnc.planMotion": "Planuj ruchy (auto)",
   "welds.tagTouch": "TOUCH",
   "program.kind.sense": "TouchSense",
@@ -191,10 +197,10 @@ const pl: Dict = {
 
 const en: Dict = {
   "app.title": "Yaskawa Welding Navigator",
-  "app.subtitle": "DX200 · AR2010 · H1000D · Lorch S8",
+  "app.subtitle": "DX200 · MA2010 · RECT-X · TURN ST1 · Motoweld",
   "app.styleHint": "Verbotics Weld–style UI",
   "app.warning":
-    "⚠ Prototype — kinematics / collisions / weld params are placeholders. Validate in MotoSim before real hardware.",
+    "⚠ Prototype — robot and rail kinematics come from the controller, but ST1/ST2 position, arm collisions and weld parameters are unverified. Validate in MotoSim.",
 
   "header.newProject": "New Project / Demo",
   "header.generateCode": "Generate Code",
@@ -283,15 +289,15 @@ const en: Dict = {
   "robot.joints": "Joints",
   "robot.tool": "Tool",
   "robot.frame": "Frame",
-  "robot.frameWorld": "World",
+  "robot.frameWorld": "Robot (mm)",
   "robot.tcp": "TCP",
-  "robot.rail": "Rail",
+  "robot.rail": "Rail BS1 (cell X)",
   "robot.status": "Status",
   "robot.statusManual": "Valid (manual jog)",
   "robot.statusPath": "Valid (path)",
   "robot.statusIdle": "Valid",
   "robot.help":
-    "Move S/L/U/R/B/T to jog the AR2010 by hand (like Verbotics Weld’s Robot panel). Play switches to path IK. Home / Zero reset the axes.",
+    "Move S/L/U/R/B/T to jog the robot within MA2010 limits. Play switches to the path; the sliders then show the same axes that go into the .JBI.",
 
   "axis.S": "Base rotation",
   "axis.L": "Lower arm",
@@ -308,7 +314,8 @@ const en: Dict = {
   "status.identifyExisting":
     "Identify Welds: seam with {n} points already in project.",
   "status.planNeedPart": "Import / load a part before planning.",
-  "status.planDone": "Motion plan ready · collision-free: {collision}. Open Program and press Play.",
+  "status.planDone":
+    "Motion plan ready · TCP path clear: {collision}. Open Program and press Play.",
   "status.home": "Robot → Home pose (all axes 0°).",
   "status.zero": "Robot → Zero (all joint values set to 0°).",
   "status.jogOn": "Manual joint jog ON.",
@@ -316,10 +323,14 @@ const en: Dict = {
   "status.imported": "Imported {name}: {n} candidate seam(s).",
   "status.cadFallback":
     "CAD backend unavailable ({err}). Loaded demo T-fillet instead.",
-  "status.exportIk": "Solving IK → PULSE export…",
+  "robot.statusUnreachable": "Out of reach: {n} pts",
+  "arcnc.reachable": "All points in reach",
+  "status.exportWarn": "Exported .JBI ({n} points), but the planner reports a TCP collision or singularity. Fix it before use.",
+  "export.blockModel": "Export is available for MA2010 only — no pulse scaling for other models.",
+  "export.blockPositioner": "Export blocked: ST1/ST2 are single-axis positioners (TURN-1), the selected one tilts.",
+  "export.blockReach": "Export blocked: {n} pts out of reach (first {first}). Move the rail or turn the table.",
+  "workspace.stationNotModelled": "Station is not modelled in the scene",
   "status.exportPulse": "Exported PULSE .JBI ({n} points). Validate in MotoSim.",
-  "status.exportRectan":
-    "Exported RECTAN review .JBI (no IK / backend). EC/BC use cell pulse units.",
   "arcnc.workflow": "ArcNC workflow",
   "arcnc.cad": "1. CAD",
   "arcnc.detect": "2. Seams",
@@ -328,7 +339,7 @@ const en: Dict = {
   "arcnc.sim": "5. Simulate",
   "arcnc.export": "6. Code",
   "arcnc.planner": "Planner result",
-  "arcnc.collisionFree": "Collision-free",
+  "arcnc.collisionFree": "TCP path clear",
   "arcnc.touchSense": "TouchSense",
   "arcnc.sequence": "Sequence optimized",
   "arcnc.singularity": "Singularity-safe",
@@ -340,7 +351,8 @@ const en: Dict = {
   "welds.tagTouch": "TOUCH",
   "program.kind.sense": "TouchSense",
   "program.kind.travel": "Travel",
-  "status.touchSenseAdded": "Added TouchSense points before the seam.",
+  "status.touchSenseAdded":
+    "Added TouchSense points (simulation only — the controller dump has no search instruction).",
   "status.sequenceOptimized": "Optimized weld sequence.",
   "program.kind.approach": "Approach",
   "program.kind.weld": "Weld",
