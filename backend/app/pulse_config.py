@@ -4,7 +4,7 @@ Pulse <-> degree / mm conversion for the production DX200 cell, read from the CF
 Sources (all cross-checked in ``tests/test_mechanics.py``)
 -------
 * Robot: ``RC.PRM`` / ``RC1G[924..937]`` softlimits paired with MA2010 joint limits.
-  Check: ``RC1G[956..961]`` (max pulse/s) / pulses-per-degree gives the data-sheet
+  Check: ``RC1G[956..961]`` (max pulse/s) / pulses-per-degree gives round
   axis speeds 197/190/210/410/410/610 deg/s.
 * Rail RECT-X: ``RC2G[980]=25716`` = 25.716 mm per motor revolution.
 * Stations: gear ratio ``RCnG[980..981] / RCnG[972..973]`` = 170 (TURN-1),

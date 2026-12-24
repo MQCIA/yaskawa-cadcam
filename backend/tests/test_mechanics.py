@@ -151,7 +151,7 @@ def test_unreachable_points_are_reported():
 def test_arc_strikes_on_the_weld_start():
     pts = [{"x": 0.9, "y": y, "z": 0.1, "rx": 180} for y in (0.0, 0.1, 0.2, 0.3)]
     jbi = generate_jbi(pts, [WeldSegment(1, 2, arc_file=2)], PostprocessorConfig())
-    inst = jbi.split("NOP\n")[1].splitlines()
+    inst = jbi.split("NOP\r\n")[1].splitlines()
     on = inst.index("ARCON")
     assert any("C00001" in line for line in inst[:on])
     assert not any("C00002" in line for line in inst[:on])
@@ -177,3 +177,13 @@ def test_station_and_rail_reach_the_job():
     assert "///GROUP2 ST3" in jbi
     assert "EC00000=0,156672" in jbi
     assert "BC00000=159278" in jbi
+
+
+def test_job_text_follows_the_controller_format():
+    pts = [{"x": 0.9, "y": y, "z": 0.1, "rx": 180} for y in (0.0, 0.1, 0.2)]
+    jbi = generate_jbi(pts, [WeldSegment(1, 2)])
+    assert jbi.isascii() and jbi.endswith("END\r\n") and "\n" not in jbi.replace("\r\n", "")
+    header, inst = jbi.split("//INST")
+    assert "'" not in header
+    comments = [line for line in inst.splitlines() if line.startswith("'")]
+    assert comments and all(len(line) <= 33 for line in comments)

@@ -62,7 +62,7 @@ def main() -> None:
         joint_angles_deg=ik["joint_angles_deg"] if ik["all_reachable"] else None,
     )
     out = "out/WELD_AUTO.JBI"
-    with open(out, "w", encoding="utf-8") as f:
+    with open(out, "w", encoding="ascii", newline="") as f:
         f.write(jbi)
     print(f"[4] Wrote {out} ({len(jbi.splitlines())} lines)")
     print("\n--- first 20 lines ---")

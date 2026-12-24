@@ -32,7 +32,6 @@ from .pulse_config import (
     deg_to_joint_pulses,
     station_deg_to_ec,
 )
-from .robot_config import TOOL0_TCP_MM
 from .welding_config import LORCH_S8_SCHEDULES, WeldSchedule, get_schedule
 
 
@@ -93,9 +92,8 @@ def _weld_comment(cond_no: int) -> str:
     if not sched:
         return f"' weld condition {cond_no}"
     return (
-        f"' Motoweld cond {cond_no} / ARGF{sched.lorch_job}: "
-        f"{sched.current_a:.0f}A / {sched.voltage_v:.1f}V / "
-        f"wire {sched.wire_speed:.1f} m/min / {sched.process}"
+        f"'ARGF{sched.lorch_job} {sched.current_a:.0f}A {sched.voltage_v:.1f}V "
+        f"wire {sched.wire_speed:.1f}"
     )
 
 
@@ -236,18 +234,6 @@ def _generate_ma2010_cell(
 
     lines.append("/JOB")
     lines.append(f"//NAME {cfg.job_name}")
-    if use_pulse:
-        lines.append("' PULSE export — MA2010 cell (RC1G / RBCALIB scaling)")
-    else:
-        lines.append("' Offline RECTAN review — supply IK joints for PULSE C#")
-    lines.append(
-        f"' Cell: MA2010 + RECT-X (BS1) + TURN ({cfg.station}); TOOL0 TCP mm "
-        f"{TOOL0_TCP_MM[0]},{TOOL0_TCP_MM[1]},{TOOL0_TCP_MM[2]}"
-    )
-    lines.append(
-        "' MOVC = circular weld (≥3 pts, 12/123.JBI); "
-        "per-point EC enables ST3 circumferential (1-DEFRO-5.JBI)"
-    )
     lines.append("//POS")
     lines.append(f"///NPOS {npos},{npos},{npos},0,0,0")
     lines.append(f"///TOOL {cfg.tool_no}")
@@ -283,6 +269,7 @@ def _generate_ma2010_cell(
 
     lines.append("//INST")
     lines.append(f"///DATE {datetime.now().strftime('%Y/%m/%d %H:%M')}")
+    lines.append(f"///COMM {'OFFLINE - CHECK' if use_pulse else 'REVIEW ONLY - NO IK'}")
     lines.append("///ATTR SC,RW")
     lines.append("///GROUP1 RB1,BS1")
     lines.append(f"///GROUP2 {cfg.station}")
@@ -349,7 +336,7 @@ def _generate_ma2010_cell(
                 weave_on = False
 
     lines.append("END")
-    return "\n".join(lines) + "\n"
+    return "\r\n".join(lines) + "\r\n"
 
 
 def _generate_cartesian_review(
@@ -441,7 +428,7 @@ def _generate_cartesian_review(
             lines.append("ARCOF")
 
     lines.append("END")
-    return "\n".join(lines) + "\n"
+    return "\r\n".join(lines) + "\r\n"
 
 
 def load_reference_jbi(name: str = "DROP01.JBI") -> str:

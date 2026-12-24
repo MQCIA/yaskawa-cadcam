@@ -68,7 +68,7 @@ def test_jbi():
     assert "ARCON" in jbi and "ARCOF" in jbi
     assert "RB1,BS1" in jbi and "ST1" in jbi
     assert "+MOVJ EC" in jbi
-    assert "Motoweld" in jbi
+    assert "'ARGF" in jbi
     assert "BC00000=878036" in jbi
     assert "///POSTYPE PULSE" in jbi
     assert "///RECTAN" not in jbi

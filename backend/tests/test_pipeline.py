@@ -90,7 +90,7 @@ def test_jbi_ma2010_cell_profile():
     assert "+MOVJ EC" in jbi
     assert "BC00000=878036" in jbi
     assert "EC00001=87040,0" in jbi  # 45 deg * 4096 * 170 / 360
-    assert "Motoweld" in jbi
+    assert "'ARGF" in jbi
     assert jbi.strip().endswith("END")
 
 
