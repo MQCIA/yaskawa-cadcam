@@ -56,6 +56,20 @@ circumferential weld.
 
 **Not verified:** ST1 and ST2 have no calibration block. Their gear ratio rests on the
 parameter alone; the rotation sign, axis position and height are estimates from taught welds.
+The pedestals are drawn as close together as the taught poses allow without touching the arm or
+torch (drive housings at least 0.94 m from the ST1 centre and 1.24 m from the ST2 centre), so the
+real ones can only be further apart. `frontend/tests/clearance.test.ts` checks this.
+
+## Path planning
+
+`frontend/lib/planner.ts` chooses the torch roll at every point, and "Plan motions" the rail position:
+
+1. Arm and torch body stay at least 50 mm from everything; the nozzle only has to miss the part.
+2. Beyond that, more room around the arm is preferred, up to 0.6 m.
+3. Among similar paths the wrist (R, B, T) moves rather than the arm (S, L, U).
+
+The torch turns only about its own axis. The travel angle is held, because the taught straight
+welds hold it within 1°.
 
 ## Real job grammar (see `jobs/000.JBI`)
 

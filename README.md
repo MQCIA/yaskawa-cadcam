@@ -154,17 +154,18 @@ npm run dev                              # http://localhost:3000
 - **Robot, rail and TOOL 0** match the controller's parameters and its ST3/ST4
   calibration to about 15 mm. Nothing has been compared with MotoSim or a pendant.
 - **ST1/ST2** position, height and rotation sign are estimates.
-- **Collisions:** only the TCP path is checked, against coarse boxes. Arm, torch body
-  and cables are not.
-- **Reach:** the rail does not move by itself; the UI names unreachable points and
-  blocks the export.
+- **Collisions:** the arm and torch are checked as capsules around their meshes against
+  boxes for the drawn cell. Cables, the turning S-axis casting and clamps are not
+  modelled, and the result is only as good as the estimated ST1/ST2 layout.
+- **Reach:** "Plan motions" picks the rail position; it does not move during the
+  program. The UI names unreachable points and blocks the export.
 - **TouchSense** is simulated but not exported (see `docs/CELL_WELD_MAP.md`).
 - **Imported CAD** only shows detected seams; it does not become a weld program yet.
 - **Weld parameters** are not a qualified WPS.
 - **STEP** import is optional and not wired by default; seam detection is a
   tessellation heuristic on single solids — multi-body contact detection needs
   a real CAD kernel.
-- No authentication, persistence or path smoothing.
+- No authentication or persistence.
 
 These are the pieces that must be filled in with your real data and validated
 in simulation before any production use.
