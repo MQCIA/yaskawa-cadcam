@@ -1,6 +1,6 @@
 // Closed-form kinematics of the MA2010 with the production TOOL 0 torch.
 // Mirror of backend/app/kinematics_engine.py; both test suites share the same
-// reference poses. Robot frame: metres, origin on the S axis at L-axis height,
+// reference poses. Path planning is in planner.ts. Robot frame: metres, origin on the S axis at L-axis height,
 // X along the rail, Y towards ST1/ST2, Z up. Joint signs are the controller's.
 
 export type V3 = [number, number, number];
@@ -74,16 +74,33 @@ const FLANGE = rpyToMatrix(180, -90, 0);
 const TOOL_R = rpyToMatrix(...TOOL0_RPY_DEG);
 const { a1, a2, a3, d4, d6 } = LINKS;
 
-/** Flange pose (Z out of the flange) in the robot frame. */
-export function flangePose(qDeg: number[]): Pose {
+/**
+ * Link frames in the robot frame. Upper arm: origin on the L axis, Z along the
+ * link. Elbow, forearm and wrist: X towards the flange, with their origins on
+ * the U axis, on the R axis and at the wrist centre. Flange: Z out of it.
+ */
+export function linkFrames(qDeg: number[]) {
   const [q1, q2, q3, q4, q5, q6] = qDeg.map((v) => v * RAD);
   const r1 = rz(q1);
   const r3 = mul(r1, ry(q2 - q3));
-  const shoulder = apply(r1, add([a1, 0, 0], apply(ry(q2), [0, 0, a2])));
-  const wrist = add(shoulder, apply(r3, [d4, 0, a3]));
-  const r6 = mul(mul(mul(r3, rx(-q4)), ry(-q5)), rx(-q6));
-  return { r: mul(r6, FLANGE), p: add(wrist, apply(r6, [d6, 0, 0])) };
+  const r2 = mul(r1, ry(q2));
+  const shoulder = apply(r1, [a1, 0, 0]);
+  const elbow = add(shoulder, apply(r2, [0, 0, a2]));
+  const wrist = add(elbow, apply(r3, [d4, 0, a3]));
+  const r4 = mul(r3, rx(-q4));
+  const r5 = mul(r4, ry(-q5));
+  const r6 = mul(r5, rx(-q6));
+  return {
+    upperArm: { r: r2, p: shoulder },
+    elbow: { r: r3, p: elbow },
+    forearm: { r: r4, p: add(elbow, apply(r3, [0, 0, a3])) },
+    wrist: { r: r5, p: wrist },
+    flange: { r: mul(r6, FLANGE), p: add(wrist, apply(r6, [d6, 0, 0])) },
+  };
 }
+
+/** Flange pose (Z out of the flange) in the robot frame. */
+export const flangePose = (qDeg: number[]): Pose => linkFrames(qDeg).flange;
 
 /** TOOL 0 TCP pose in the robot frame. */
 export function forwardKinematics(qDeg: number[]): Pose {
@@ -167,47 +184,4 @@ export function torchRotation(dir: V3, rollDeg: number, ref: V3): M3 {
   const y = unit(cross(z, ref));
   const x = cross(y, z);
   return mul(transpose([x, y, z]), rz(rollDeg * RAD));
-}
-
-export type PathSolution = { joints: (number[] | null)[]; rollDeg: number };
-
-/**
- * Solve an ordered path in one continuous arm configuration, choosing a single
- * constant torch roll. Ranks by unreachable points, then largest joint jump,
- * then distance from `seed`.
- */
-export function solvePath(
-  poseAt: (index: number, rollDeg: number) => Pose,
-  count: number,
-  seed: number[] = DEFAULT_SEED_DEG,
-): PathSolution {
-  let best: PathSolution = { joints: Array(count).fill(null), rollDeg: 0 };
-  let bestScore = [count, 0, Infinity];
-  for (let rollDeg = 0; rollDeg < 360; rollDeg += 10) {
-    const poses = Array.from({ length: count }, (_, i) => poseAt(i, rollDeg));
-    let start = 0;
-    let firsts: number[][] = [];
-    while (start < count && !(firsts = ikAll(poses[start], seed)).length) start++;
-    for (const first of firsts) {
-      const joints: (number[] | null)[] = [...Array(start).fill(null), first];
-      let prev = first;
-      let jump = 0;
-      for (let i = start + 1; i < count; i++) {
-        const q = ikNear(poses[i], prev);
-        joints.push(q);
-        if (q) {
-          jump = Math.max(jump, maxStep(q, prev));
-          prev = q;
-        }
-      }
-      const missing = joints.filter((q) => !q).length;
-      const score = [missing, Math.round(jump), maxStep(first, seed)];
-      const k = score.findIndex((v, i) => v !== bestScore[i]);
-      if (k >= 0 && score[k] < bestScore[k]) {
-        best = { joints, rollDeg };
-        bestScore = score;
-      }
-    }
-  }
-  return best;
 }

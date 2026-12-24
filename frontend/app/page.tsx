@@ -11,7 +11,7 @@
  * Verbotics' Robot Positioning panel.
  */
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useDeferredValue, useEffect, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import AxisSliders, { defaultJoints, fromJoints, toJoints, type Joints } from "@/components/AxisSliders";
 import { useI18n, LanguageToggle } from "@/lib/i18n";
@@ -23,6 +23,7 @@ import { ROBOT_MODELS, POSITIONER_MODELS } from "@/lib/models";
 import {
   buildDemoProgram,
   sampleProgram,
+  bestRail,
   generateJbi,
   hasTouchSense,
   jointsAt,
@@ -120,7 +121,9 @@ export default function Home() {
 
   const partStation = program ? nearestStation(program.mount) : 0;
   const rotateDeg = stations[partStation].rotate;
-  const cell = useMemo(() => ({ railZ: railTravel, rotateDeg }), [railTravel, rotateDeg]);
+  // Planning takes a few hundred ms, so it follows the sliders instead of blocking them.
+  const liveCell = useMemo(() => ({ railZ: railTravel, rotateDeg }), [railTravel, rotateDeg]);
+  const cell = useDeferredValue(liveCell);
   const solution = useMemo(() => (program ? solveProgram(program, cell) : null), [program, cell]);
 
   const sample = program ? sampleProgram(program, simT) : null;
@@ -188,11 +191,16 @@ export default function Home() {
       return;
     }
     const planned = planMotions(program);
+    const railZ = bestRail(planned, liveCell);
+    const plan = solveProgram(planned, { ...liveCell, railZ });
     setProgram(planned);
+    setRailTravel(railZ);
     setLeftTab("program");
     setStatus(
       t("status.planDone", {
-        collision: solveProgram(planned, cell).tcpClear ? t("arcnc.yes") : t("arcnc.no"),
+        collision: plan.clear ? t("arcnc.yes") : t("arcnc.no"),
+        rail: railToCellMm(railZ).toFixed(0),
+        mm: plan.nearest ? (plan.nearest.fixed.distance * 1000).toFixed(0) : "—",
       }),
     );
   }
@@ -229,6 +237,8 @@ export default function Home() {
       setStatus(exportBlock ?? "");
       return;
     }
+    // Never export a job for a rail or table position the sliders have already left.
+    if (cell !== liveCell) return;
     const text = generateJbi(program, solution, cell, { weaveNo });
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
@@ -238,7 +248,7 @@ export default function Home() {
     URL.revokeObjectURL(url);
     const n = program.waypoints.filter((w) => w.kind !== "sense").length;
     setStatus(
-      solution.tcpClear && solution.singularitySafe
+      solution.clear && solution.singularitySafe
         ? t("status.exportPulse", { n })
         : t("status.exportWarn", { n }),
     );
@@ -553,7 +563,7 @@ export default function Home() {
         {[
           ["arcnc.cad", !!program],
           ["arcnc.detect", !!program],
-          ["arcnc.plan", !!solution?.tcpClear && !solution.unreachable.length],
+          ["arcnc.plan", !!solution?.clear],
           ["arcnc.sense", !!program && hasTouchSense(program)],
           ["arcnc.sim", simT > 0 || simPlaying],
           ["arcnc.export", !exportBlock],
@@ -607,7 +617,10 @@ export default function Home() {
                     max={RAIL_RANGE[1]}
                     step={0.01}
                     value={railTravel}
-                    onChange={(e) => setRailTravel(Number(e.target.value))}
+                    onChange={(e) => {
+                      setRailTravel(Number(e.target.value));
+                      setStatus("");
+                    }}
                     className="touch-range touch-pan-y ml-auto min-w-0 flex-1 accent-[#e87722]"
                   />
                   <span className="w-12 text-right font-mono text-[10px]">
@@ -781,9 +794,10 @@ export default function Home() {
                       max={360}
                       step={0.5}
                       value={stations[selectedStation].rotate}
-                      onChange={(e) =>
-                        setStation(selectedStation, { rotate: Number(e.target.value) })
-                      }
+                      onChange={(e) => {
+                        setStation(selectedStation, { rotate: Number(e.target.value) });
+                        setStatus("");
+                      }}
                       className="touch-range touch-pan-y flex-1 accent-[#e87722]"
                     />
                     <span className="w-10 text-right font-mono">
@@ -1028,7 +1042,7 @@ export default function Home() {
                   {(
                     [
                       ["arcnc.reachable", !solution.unreachable.length],
-                      ["arcnc.collisionFree", solution.tcpClear],
+                      ["arcnc.collisionFree", solution.clear],
                       ["arcnc.touchSense", hasTouchSense(program)],
                       ["arcnc.sequence", program.sequenceOptimized],
                       ["arcnc.singularity", solution.singularitySafe],
@@ -1042,6 +1056,32 @@ export default function Home() {
                     </li>
                   ))}
                 </ul>
+                {solution.nearest && (
+                  <dl className="mt-2 space-y-1.5 border-t border-slate-200 pt-1.5 text-[11px]">
+                    {(
+                      [
+                        ["clearance.fixed", solution.nearest.fixed],
+                        ["clearance.work", solution.nearest.work],
+                      ] as const
+                    ).map(([k, c]) => (
+                      <div key={k}>
+                        <dt className="text-slate-600">{t(k)}</dt>
+                        <dd className="font-semibold text-slate-800">
+                          {c.distance > 0 ? `${(c.distance * 1000).toFixed(0)} mm` : t("clearance.hit")}
+                          <span className="font-normal text-slate-500">
+                            {" "}· {t(`link.${c.link}`)} ↔ {t(`obstacle.${c.obstacle}`)}
+                          </span>
+                        </dd>
+                      </div>
+                    ))}
+                    <div>
+                      <dt className="text-slate-600">{t("clearance.travel")}</dt>
+                      <dd className="font-semibold text-slate-800">
+                        {solution.travel.wrist.toFixed(0)}° / {solution.travel.arm.toFixed(0)}°
+                      </dd>
+                    </div>
+                  </dl>
+                )}
               </div>
             )}
 

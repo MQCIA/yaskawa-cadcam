@@ -9,16 +9,27 @@
 import {
   ikNear,
   maxStep,
-  solvePath,
   torchRotation,
   type Pose,
   type V3,
 } from "./kinematics";
 import {
+  fixedObstacles,
+  measureClearance,
+  surroundings,
+  type Box,
+  type Clearance,
+  type Closest,
+} from "./clearance";
+import {
+  MAX_JOINT_STEP_DEG,
+  MIN_WRIST_BEND_DEG,
+  planPath,
+  type PlanOptions,
+} from "./planner";
+import {
   AXLE_Y,
-  PEDESTAL,
-  RAIL_LENGTH_M,
-  ROBOT_BASE_Y,
+  RAIL_RANGE,
   STATIONS,
   nearestStation,
   partDirToScene,
@@ -289,13 +300,19 @@ export type ProgramSolution = {
   joints: (number[] | null)[];
   /** Ids of the exported waypoints the robot cannot reach. */
   unreachable: string[];
-  /** TCP path of the exported job only: arm and torch bodies are not checked. */
-  tcpClear: boolean;
+  /** Torch roll per waypoint [deg]. */
+  rolls: number[];
+  /** Arm, torch and TCP keep the required distances on the exported path. */
+  clear: boolean;
+  /** Nearest approach to the fixed cell, and of the arm to the table and part. */
+  nearest: { fixed: Closest; work: Closest } | null;
+  /** Summed joint travel of the exported path [deg]: S+L+U and R+B+T. */
+  travel: { arm: number; wrist: number };
   singularitySafe: boolean;
-  poseFor: (pos: Vec3, dir: Vec3) => Pose;
+  /** Planner cost, comparable between rail positions. */
+  cost: number;
+  poseFor: (pos: Vec3, dir: Vec3, rollDeg: number) => Pose;
 };
-
-type Box = { center: Vec3; size: Vec3 };
 
 function hits(a: Vec3, b: Vec3, { center, size }: Box, margin: number): boolean {
   const steps = 24;
@@ -306,27 +323,13 @@ function hits(a: Vec3, b: Vec3, { center, size }: Box, margin: number): boolean 
   return false;
 }
 
-/** Rail bed, robot pedestal and positioner pedestals, in the scene frame. */
-function cellBoxes(railZ: number): Box[] {
-  return [
-    { center: [0, 0.13, 0], size: [1.4, 0.26, RAIL_LENGTH_M] },
-    { center: [0, ROBOT_BASE_Y / 2, railZ], size: [0.75, ROBOT_BASE_Y, 0.65] },
-    ...STATIONS.flatMap(({ pos }) =>
-      [-1, 1].map((s): Box => ({
-        center: [pos[0], (AXLE_Y + 0.18) / 2, pos[2] + s * PEDESTAL.offsetZ],
-        size: [PEDESTAL.sizeX, AXLE_Y + 0.18, PEDESTAL.sizeZ],
-      })),
-    ),
-  ];
-}
-
 /** TouchSense points are simulated but not exported, see `generateJbi`. */
 const isExported = (w: Waypoint) => w.kind !== "sense";
 
 /** True when the exported TCP air moves stay clear of the part and the drawn cell. */
 export function isTcpClear(prog: WeldProgram, { railZ, rotateDeg }: CellState): boolean {
   const station = nearestStation(prog.mount);
-  const boxes = cellBoxes(railZ);
+  const boxes = fixedObstacles(railZ);
   const job = prog.waypoints.filter(isExported);
   return job.slice(1).every((b, i) => {
     const a = job[i];
@@ -343,7 +346,11 @@ export function isTcpClear(prog: WeldProgram, { railZ, rotateDeg }: CellState): 
  * Solve every waypoint for the current rail and table position. TouchSense
  * points follow the exported path and never influence it.
  */
-export function solveProgram(prog: WeldProgram, cell: CellState): ProgramSolution {
+export function solveProgram(
+  prog: WeldProgram,
+  cell: CellState,
+  options?: PlanOptions,
+): ProgramSolution {
   const station = nearestStation(prog.mount);
   const toRobotDir = (d: Vec3) => sceneDirToRobot(partDirToScene(d, cell.rotateDeg));
   const first = toRobotDir(prog.waypoints[0].dir);
@@ -352,47 +359,135 @@ export function solveProgram(prog: WeldProgram, cell: CellState): ProgramSolutio
     r: torchRotation(toRobotDir(dir), rollDeg, ref),
     p: sceneToRobot(partToScene(pos, station, cell.rotateDeg), cell.railZ),
   });
+  const env = surroundings(station, cell, prog.plates);
 
   const wps = prog.waypoints;
   const job = wps.filter(isExported);
-  const { joints: jobJoints, rollDeg } = solvePath(
-    (i, roll) => poseFor(job[i].pos, job[i].dir, roll),
+  const path = planPath(
     job.length,
+    (i, roll) => poseFor(job[i].pos, job[i].dir, roll),
+    (q) => measureClearance(q, env),
+    options,
   );
-  let near = jobJoints.find(Boolean) ?? null;
+  let near = path.joints.find(Boolean) ?? null;
   let k = 0;
+  const rolls: number[] = [];
   const joints = wps.map((w) => {
+    const next = Math.min(k, job.length - 1);
+    rolls.push(path.rolls[next]);
     const q = isExported(w)
-      ? jobJoints[k++]
-      : near && ikNear(poseFor(w.pos, w.dir, rollDeg), near);
+      ? path.joints[k++]
+      : near && ikNear(poseFor(w.pos, w.dir, path.rolls[next]), near);
     near = q ?? near;
     return q;
   });
-  return {
+
+  const sol: ProgramSolution = {
     joints,
-    unreachable: job.filter((_, i) => !jobJoints[i]).map((w) => w.id),
-    tcpClear: isTcpClear(prog, cell),
-    // B near zero lines up R and T; a large step between neighbouring points
-    // means the wrist or elbow flips on the way.
-    singularitySafe: jobJoints.every((q, i) => {
-      const prev = jobJoints[i - 1];
-      return q && Math.abs(q[4]) > 5 && (!prev || maxStep(q, prev) < 45);
+    rolls,
+    unreachable: job.filter((_, i) => !path.joints[i]).map((w) => w.id),
+    clear: false,
+    nearest: null,
+    travel: { arm: 0, wrist: 0 },
+    singularitySafe: path.joints.every((q, i) => {
+      const prev = path.joints[i - 1];
+      return (
+        q &&
+        Math.abs(q[4]) > MIN_WRIST_BEND_DEG &&
+        (!prev || (maxStep(q, prev) < MAX_JOINT_STEP_DEG && q[4] * prev[4] > 0))
+      );
     }),
-    poseFor: (pos, dir) => poseFor(pos, dir, rollDeg),
+    cost: path.cost,
+    poseFor,
   };
+
+  // Check the moves between the points too, not only the points.
+  const seen: Clearance[] = [];
+  let whole = !sol.unreachable.length;
+  let last: number[] | null = null;
+  job.forEach((b, i) => {
+    for (const t of i ? [0.25, 0.5, 0.75, 1] : [1]) {
+      const q: number[] | null =
+        t === 1 || !i
+          ? path.joints[i]
+          : jointsBetween(
+              sol,
+              { ...job[i - 1], roll: path.rolls[i - 1], q: path.joints[i - 1] },
+              { ...b, roll: path.rolls[i], q: path.joints[i] },
+              t,
+            );
+      if (!q) {
+        whole = false;
+        continue;
+      }
+      seen.push(measureClearance(q, env));
+      if (last) {
+        const d = q.map((v, n) => Math.abs(v - last![n]));
+        sol.travel.arm += d[0] + d[1] + d[2];
+        sol.travel.wrist += d[3] + d[4] + d[5];
+      }
+      last = q;
+    }
+  });
+  if (seen.length) {
+    const closest = (g: "fixed" | "work") =>
+      seen.map((c) => c[g]).reduce((a, b) => (b.distance < a.distance ? b : a));
+    sol.nearest = { fixed: closest("fixed"), work: closest("work") };
+  }
+  sol.clear = whole && seen.every((c) => c.ok) && isTcpClear(prog, cell);
+  return sol;
+}
+
+type Solved = Waypoint & { roll: number; q: number[] | null };
+
+/** Joints part of the way along a move, null where the robot cannot follow it. */
+function jointsBetween(
+  { poseFor }: ProgramSolution,
+  a: Solved,
+  b: Solved,
+  t: number,
+): number[] | null {
+  if (t < 1e-6) return a.q;
+  if (t > 1 - 1e-6) return b.q;
+  if (!a.q || !b.q) return null;
+  const guess = a.q.map((v, k) => v + (b.q![k] - v) * t);
+  if (b.move === "MOVJ") return guess;
+  // The controller turns the tool the short way round.
+  const turn = ((((b.roll - a.roll) % 360) + 540) % 360) - 180;
+  return ikNear(poseFor(lerp(a.pos, b.pos, t), lerp(a.dir, b.dir, t), a.roll + turn * t), guess);
 }
 
 /** Joint angles at program progress p, or null where the robot cannot follow. */
 export function jointsAt(prog: WeldProgram, sol: ProgramSolution, p: number): number[] | null {
-  const s = sampleProgram(prog, p);
-  const [a, b] = [sol.joints[s.segment], sol.joints[s.segment + 1]];
-  if (s.local < 1e-6) return a;
-  if (s.local > 1 - 1e-6) return b;
-  if (!a || !b) return null;
-  if (prog.waypoints[s.segment + 1].move === "MOVJ") {
-    return a.map((v, k) => v + (b[k] - v) * s.local);
+  const { segment: i, local } = sampleProgram(prog, p);
+  const at = (k: number): Solved => ({
+    ...prog.waypoints[k],
+    roll: sol.rolls[k],
+    q: sol.joints[k],
+  });
+  return jointsBetween(sol, at(i), at(i + 1), local);
+}
+
+/**
+ * Rail position from which the whole program keeps the most room around the arm
+ * with the least arm motion. Falls back to the current one if none reaches.
+ */
+export function bestRail(prog: WeldProgram, cell: CellState): number {
+  const partZ = STATIONS[nearestStation(prog.mount)].pos[2];
+  const rate = (railZ: number) => {
+    const s = solveProgram(prog, { ...cell, railZ }, { rollStep: 30, refine: false });
+    return [s.unreachable.length, s.clear && s.singularitySafe ? 0 : 1, s.cost];
+  };
+  let best = cell.railZ;
+  let bestScore = rate(best);
+  for (let d = -1.6; d < 1.65; d += 0.1) {
+    const railZ = Math.round((partZ + d) * 100) / 100;
+    if (railZ < RAIL_RANGE[0] || railZ > RAIL_RANGE[1]) continue;
+    const score = rate(railZ);
+    const k = score.findIndex((v, i) => v !== bestScore[i]);
+    if (k >= 0 && score[k] < bestScore[k]) [best, bestScore] = [railZ, score];
   }
-  return ikNear(sol.poseFor(s.pos, s.dir), a);
+  return best;
 }
 
 // ---------------------------------------------------------------------------

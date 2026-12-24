@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/mechanics.test.ts"
+    "test": "tsx --test tests/mechanics.test.ts tests/clearance.test.ts"
   },
   "dependencies": {
     "@react-three/drei": "^9.114.0",

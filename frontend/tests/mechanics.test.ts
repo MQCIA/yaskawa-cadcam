@@ -113,7 +113,7 @@ test("demo program is reachable, clear and away from singularities", () => {
   const prog = buildDemoProgram();
   const sol = solveProgram(prog, CELL);
   assert.deepEqual(sol.unreachable, []);
-  assert.ok(sol.tcpClear);
+  assert.ok(sol.clear);
   assert.ok(sol.singularitySafe);
   // 440 mm at 5 mm/s.
   assert.ok(Math.abs(prog.cycleSec - 88) < 15, `${prog.cycleSec}`);
@@ -160,7 +160,7 @@ test("touch points that are not exported cannot block or change the job", () => 
   };
   const sol = solveProgram(far, CELL);
   assert.deepEqual(sol.unreachable, []);
-  assert.ok(sol.tcpClear && sol.singularitySafe);
+  assert.ok(sol.clear && sol.singularitySafe);
   assert.equal(sol.joints[1], null);
   assert.equal(
     generateJbi(far, sol, CELL, { now }),
