@@ -1,6 +1,6 @@
 "use client";
 
-import { AXLE_Y, PEDESTAL, TABLE } from "@/lib/cell";
+import { AXLE_Y, PEDESTAL, PEDESTAL_FOOT, TABLE } from "@/lib/cell";
 
 const deg2rad = (d: number) => (d * Math.PI) / 180;
 
@@ -41,8 +41,8 @@ export default function H1000dPositioner({
       {[-1, 1].map((sx) => (
         <group key={sx} position={[sx * (span / 2), 0, 0]}>
           {/* Floor base */}
-          <mesh position={[0, 0.06, 0]} castShadow receiveShadow>
-            <boxGeometry args={[0.5, 0.12, 0.85]} />
+          <mesh position={[0, PEDESTAL_FOOT.height / 2, 0]} castShadow receiveShadow>
+            <boxGeometry args={[PEDESTAL_FOOT.sizeZ, PEDESTAL_FOOT.height, PEDESTAL_FOOT.sizeX]} />
             <meshStandardMaterial color={0x1b2733} />
           </mesh>
           {/* Column up to the rotation axis */}

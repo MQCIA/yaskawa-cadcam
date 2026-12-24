@@ -32,6 +32,8 @@ export const STATIONS: { id: "ST1" | "ST2"; pos: V3; pedestalSpan: number }[] = 
 ];
 /** Pedestal column footprint; the drive housing reaches inwards from its centre. */
 export const PEDESTAL = { sizeX: 0.6, sizeZ: 0.34, housingRadius: 0.18, housingLength: 0.26 };
+/** Floor plate under each pedestal. */
+export const PEDESTAL_FOOT = { sizeX: 0.85, sizeZ: 0.5, height: 0.12 };
 /** Table frame: depth across the axis, and how much shorter it is than the span. */
 export const TABLE = { depth: 0.95, bar: 0.07, height: 0.06, gap: 0.7 };
 

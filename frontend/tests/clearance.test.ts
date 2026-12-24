@@ -4,12 +4,13 @@ import test from "node:test";
 import {
   CAPSULES,
   fixedObstacles,
+  NOZZLE_DISTANCE_M,
   measureClearance,
   SAFE_DISTANCE_M,
   segmentBox,
   surroundings,
 } from "../lib/clearance";
-import { RAIL_RANGE } from "../lib/cell";
+import { RAIL_RANGE, STATIONS } from "../lib/cell";
 import { TOOL0_TCP_M, type V3 } from "../lib/kinematics";
 import {
   bestRail,
@@ -69,6 +70,43 @@ test("capsules enclose the robot and torch meshes", () => {
     }
     assert.ok(worst < 0.003, `${name} sticks out by ${worst}`);
   }
+});
+
+test("obstacles enclose the drawn rail, carriage, wire spool and pedestal feet", () => {
+  const railZ = 0.4;
+  const boxes = fixedObstacles(railZ).filter((o) => o.name !== "floor");
+  const inside = (p: V3) => boxes.some((o) => segmentBox(p, p, o) === 0);
+  // Mesh placement and dimensions as in RobotTrack, WeldPowerSource and H1000dPositioner.
+  for (const [file, y, z] of [["base_link_3150", 1009, 0], ["carriage_link", -566, railZ]] as const) {
+    for (const v of stlVertices(`../public/models/tsl600/visual/${file}.stl`)) {
+      const p: V3 = [-(v[0] + 808) / 1000, (v[2] + 243) / 1000, (v[1] + y) / 1000 + z];
+      assert.ok(inside([p[0], Math.max(0, p[1]), p[2]]), `${file} ${p}`);
+    }
+  }
+  assert.ok(inside([-0.895, 0.25, railZ + 0.325]), "carriage plate");
+  assert.ok(inside([-0.477, 1.319, railZ]), "wire spool");
+  for (const { pos: [x, , z], pedestalSpan } of STATIONS) {
+    for (const side of [-1, 1]) {
+      const c = z + (side * pedestalSpan) / 2;
+      assert.ok(inside([x - 0.425, 0.12, c + 0.25]) && inside([x + 0.425, 0.12, c - 0.25]), "foot");
+    }
+  }
+});
+
+test("the nozzle distance to the table is required and reported", () => {
+  const prog = buildDemoProgram();
+  const cell = { railZ: 2.37, rotateDeg: 0 };
+  const sol = solveProgram(prog, cell);
+  const { nozzle, work } = sol.nearest!;
+  assert.ok(nozzle.distance >= NOZZLE_DISTANCE_M.part && nozzle.distance < work.distance);
+  // Mid-seam the nozzle is above the table axle; raise the table by 5 mm.
+  const q = sol.joints[prog.waypoints.findIndex((w) => w.kind === "weld") + 6]!;
+  const env = surroundings(0, cell, []);
+  assert.equal(measureClearance(q, env).ok, true);
+  const raised = env.turning.map((o) => ({ ...o, center: [o.center[0], o.center[1] + 0.005, o.center[2]] as V3 }));
+  const near = measureClearance(q, { ...env, turning: raised });
+  assert.ok(near.nozzle.distance > NOZZLE_DISTANCE_M.part && near.nozzle.distance < NOZZLE_DISTANCE_M.table);
+  assert.equal(near.ok, false);
 });
 
 test("taught ST1/ST2 poses do not touch the drawn pedestals", () => {

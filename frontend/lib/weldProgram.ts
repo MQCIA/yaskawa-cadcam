@@ -304,8 +304,8 @@ export type ProgramSolution = {
   rolls: number[];
   /** Arm, torch and TCP keep the required distances on the exported path. */
   clear: boolean;
-  /** Nearest approach to the fixed cell, and of the arm to the table and part. */
-  nearest: { fixed: Closest; work: Closest } | null;
+  /** Nearest approach to the fixed cell, and of the arm and nozzle to the table and part. */
+  nearest: { fixed: Closest; work: Closest; nozzle: Closest } | null;
   /** Summed joint travel of the exported path [deg]: S+L+U and R+B+T. */
   travel: { arm: number; wrist: number };
   singularitySafe: boolean;
@@ -430,9 +430,9 @@ export function solveProgram(
     }
   });
   if (seen.length) {
-    const closest = (g: "fixed" | "work") =>
+    const closest = (g: "fixed" | "work" | "nozzle") =>
       seen.map((c) => c[g]).reduce((a, b) => (b.distance < a.distance ? b : a));
-    sol.nearest = { fixed: closest("fixed"), work: closest("work") };
+    sol.nearest = { fixed: closest("fixed"), work: closest("work"), nozzle: closest("nozzle") };
   }
   sol.clear = whole && seen.every((c) => c.ok) && isTcpClear(prog, cell);
   return sol;

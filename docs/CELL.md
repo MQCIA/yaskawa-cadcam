@@ -64,7 +64,8 @@ real ones can only be further apart. `frontend/tests/clearance.test.ts` checks t
 
 `frontend/lib/planner.ts` chooses the torch roll at every point, and "Plan motions" the rail position:
 
-1. Arm and torch body stay at least 50 mm from everything; the nozzle only has to miss the part.
+1. Arm and torch body stay at least 50 mm from everything; the nozzle, which works
+   inside the joint, keeps 2 mm from the part and 10 mm from the table frame.
 2. Beyond that, more room around the arm is preferred, up to 0.6 m.
 3. Among similar paths the wrist (R, B, T) moves rather than the arm (S, L, U).
 

@@ -9,6 +9,7 @@ import { apply, linkFrames, type Pose, type V3 } from "./kinematics";
 import {
   AXLE_Y,
   PEDESTAL,
+  PEDESTAL_FOOT,
   RAIL_LENGTH_M,
   ROBOT_BASE_Y,
   STATIONS,
@@ -48,8 +49,8 @@ export const CAPSULES: Capsule[] = [
 
 /** Required distance [m] of the arm and torch body from everything around them. */
 export const SAFE_DISTANCE_M = 0.05;
-/** The nozzle works inside the joint, so it only has to miss the part. */
-const NOZZLE_PART_DISTANCE_M = 0.002;
+/** The nozzle works inside the joint, on a part that lies on the table frame. */
+export const NOZZLE_DISTANCE_M = { part: 0.002, table: 0.01 };
 /** Beyond this distance [m] more room is no longer worth any extra motion. */
 const COMFORT_DISTANCE_M = 0.6;
 
@@ -64,17 +65,23 @@ export function fixedObstacles(railZ: number): Obstacle[] {
   const half = RAIL_LENGTH_M / 2;
   return [
     box("floor", [-5, -0.5, -8], [5, 0, 8]),
-    box("rail", [-0.7, 0, -half], [0.7, 0.26, half]),
+    box("rail", [-0.7, 0, -half], [0.7, 0.3, half]),
+    // Carriage plate under the power source, wider than the rail bed.
+    box("rail", [-0.9, 0, railZ - 0.33], [-0.34, 0.26, railZ + 0.33]),
     // Pedestal plus the base casting of the arm.
     box("robotBase", [-0.26, 0, railZ - 0.4], [0.26, ROBOT_BASE_Y + 0.21, railZ + 0.26]),
     // Cabinet, wire feeder and gas bottle ride on the same carriage.
-    box("powerSource", [-0.85, 0.26, railZ - 0.48], [-0.39, 1.24, railZ + 0.27]),
+    box("powerSource", [-0.85, 0.26, railZ - 0.48], [-0.38, 1.24, railZ + 0.27]),
+    // Wire spool on top of the feeder.
+    box("powerSource", [-0.52, 1.24, railZ - 0.11], [-0.43, 1.33, railZ + 0.11]),
     ...STATIONS.flatMap(({ id, pos: [x, , z], pedestalSpan }) =>
       [-1, 1].flatMap((side) => {
         const c = z + (side * pedestalSpan) / 2;
         const inner = c - side * PEDESTAL.housingLength;
         const r = PEDESTAL.housingRadius;
+        const foot = PEDESTAL_FOOT;
         return [
+          box(id, [x - foot.sizeX / 2, 0, c - foot.sizeZ / 2], [x + foot.sizeX / 2, foot.height, c + foot.sizeZ / 2]),
           box(id, [x - PEDESTAL.sizeX / 2, 0, c - PEDESTAL.sizeZ / 2], [x + PEDESTAL.sizeX / 2, AXLE_Y, c + PEDESTAL.sizeZ / 2]),
           // Drive housing around the table axis.
           box(id, [x - r, AXLE_Y - r, Math.min(c, inner)], [x + r, AXLE_Y + r, Math.max(c, inner)]),
@@ -129,6 +136,8 @@ export type Clearance = {
   fixed: Closest;
   /** Smallest distance of the arm and torch body to the table and part. */
   work: Closest;
+  /** Smallest distance of the nozzle to the table and part. */
+  nozzle: Closest;
   /** Every required distance is kept. */
   ok: boolean;
   /** Rises as links come nearer than the comfort distance. */
@@ -169,6 +178,7 @@ export function measureClearance(qDeg: number[], env: Surroundings): Clearance {
   const out: Clearance = {
     fixed: { distance: Infinity, link: "torch", obstacle: "floor" },
     work: { distance: Infinity, link: "torch", obstacle: "table" },
+    nozzle: { distance: Infinity, link: "nozzle", obstacle: "part" },
     ok: true,
     cost: 0,
   };
@@ -183,10 +193,12 @@ export function measureClearance(qDeg: number[], env: Surroundings): Clearance {
       if (atLeast >= nearest && atLeast >= SAFE_DISTANCE_M) continue;
       const distance = segmentBox(a, b, o) - c.radius;
       const inJoint = c.link === "nozzle" && group === "work";
-      if (distance < (inJoint ? NOZZLE_PART_DISTANCE_M : SAFE_DISTANCE_M)) out.ok = false;
-      if (inJoint) continue;
-      nearest = Math.min(nearest, distance);
-      if (distance < out[group].distance) out[group] = { distance, link: c.link, obstacle: o.name };
+      const required = inJoint ? NOZZLE_DISTANCE_M[o.name as "part" | "table"] : SAFE_DISTANCE_M;
+      if (distance < required) out.ok = false;
+      const key = inJoint ? "nozzle" : group;
+      if (distance < out[key].distance) out[key] = { distance, link: c.link, obstacle: o.name };
+      // The seam fixes how near the nozzle comes, so it must not steer the plan.
+      if (!inJoint) nearest = Math.min(nearest, distance);
     }
     if (nearest < COMFORT_DISTANCE_M) out.cost += (1 - nearest / COMFORT_DISTANCE_M) ** 2;
   };
