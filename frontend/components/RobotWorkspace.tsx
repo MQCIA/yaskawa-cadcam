@@ -199,7 +199,7 @@ export default function RobotWorkspace({
     <div className="absolute inset-0 h-full w-full touch-none overscroll-none">
     <Canvas
       className="touch-none"
-      camera={{ position: [5.2, 2.9, 4.6], fov: 45 }}
+      camera={{ position: [4.4, 2.7, 5.0], fov: 45 }}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
       dpr={dpr}
       style={{
@@ -270,7 +270,7 @@ export default function RobotWorkspace({
         <Seam key={i} seg={s} />
       ))}
 
-      <OrbitControls makeDefault enableDamping target={[0.7, 0.9, 1.6]} />
+      <OrbitControls makeDefault enableDamping target={[0.8, 0.9, 1.9]} />
     </Canvas>
     </div>
   );

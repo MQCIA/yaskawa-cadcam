@@ -3,7 +3,7 @@
 import { Html } from "@react-three/drei";
 
 /**
- * Procedural Lorch S8 welding power source ("spawarka") on a travelling dolly.
+ * Procedural welding power source ("spawarka") on a travelling dolly.
  *
  * In this cell it rides the same rail carriage as the robot, so it moves in
  * sync with the robot along the track. The model is an approximate stand-in
@@ -12,7 +12,7 @@ import { Html } from "@react-three/drei";
  */
 export default function WeldPowerSource({
   position = [0, 0, 0],
-  label = "LORCH S8",
+  label = "MOTOWELD",
 }: {
   position?: [number, number, number];
   label?: string;
@@ -50,7 +50,7 @@ export default function WeldPowerSource({
         <meshStandardMaterial color={body} metalness={0.35} roughness={0.55} />
       </mesh>
 
-      {/* Blue Lorch accent stripe near the top */}
+      {/* Blue accent stripe near the top */}
       <mesh position={[cabW / 2 + 0.001, cabCy + cabH / 2 - 0.11, 0]}>
         <boxGeometry args={[0.004, 0.09, cabD * 0.96]} />
         <meshStandardMaterial color={lorchBlue} emissive={lorchBlue} emissiveIntensity={0.25} />
