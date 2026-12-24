@@ -36,6 +36,7 @@ import {
   ensureTouchSense,
   optimizeSequence,
   planMotions,
+  type ProgramSolution,
   type WeldProgram,
 } from "@/lib/weldProgram";
 
@@ -141,7 +142,7 @@ export default function Home() {
   const arcOn = followPath && !!sample?.arcOn && !solution?.unreachable.length;
 
   /** Why no job may be exported right now, or null. */
-  const exportBlock = !program || !solution
+  const exportBlockFor = (solution: ProgramSolution | null) => !solution
     ? t("mobile.jbiEmpty")
     : modelId !== "ma2010"
     ? t("export.blockModel")
@@ -153,6 +154,9 @@ export default function Home() {
         first: solution.unreachable[0],
       })
     : null;
+  const exportBlock = exportBlockFor(solution);
+  // Distances are measured for the MA2010 and the cell's one-axis stations only.
+  const clearanceKnown = modelId === "ma2010" && !activePositioner?.hasTilt;
 
   function makeProgram(cond: number) {
     const prog = buildDemoProgram(DEMO_MOUNT, cond);
@@ -198,9 +202,9 @@ export default function Home() {
     setLeftTab("program");
     setStatus(
       t("status.planDone", {
-        collision: plan.clear ? t("arcnc.yes") : t("arcnc.no"),
+        collision: t(!clearanceKnown ? "arcnc.unchecked" : plan.clear ? "arcnc.yes" : "arcnc.no"),
         rail: railToCellMm(railZ).toFixed(0),
-        mm: plan.nearest ? (plan.nearest.fixed.distance * 1000).toFixed(0) : "—",
+        mm: clearanceKnown && plan.nearest ? (plan.nearest.fixed.distance * 1000).toFixed(0) : "—",
       }),
     );
   }
@@ -233,13 +237,14 @@ export default function Home() {
   }
 
   function downloadJbi() {
-    if (exportBlock || !program || !solution) {
-      setStatus(exportBlock ?? "");
+    // The shown solution may still lag behind the sliders; the job must not.
+    const current = program && cell !== liveCell ? solveProgram(program, liveCell) : solution;
+    const block = exportBlockFor(current);
+    if (block || !program || !current) {
+      setStatus(block ?? "");
       return;
     }
-    // Never export a job for a rail or table position the sliders have already left.
-    if (cell !== liveCell) return;
-    const text = generateJbi(program, solution, cell, { weaveNo });
+    const text = generateJbi(program, current, liveCell, { weaveNo });
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url;
@@ -248,7 +253,7 @@ export default function Home() {
     URL.revokeObjectURL(url);
     const n = program.waypoints.filter((w) => w.kind !== "sense").length;
     setStatus(
-      solution.clear && solution.singularitySafe
+      current.clear && current.singularitySafe
         ? t("status.exportPulse", { n })
         : t("status.exportWarn", { n }),
     );
@@ -563,7 +568,7 @@ export default function Home() {
         {[
           ["arcnc.cad", !!program],
           ["arcnc.detect", !!program],
-          ["arcnc.plan", !!solution?.clear],
+          ["arcnc.plan", clearanceKnown && !!solution?.clear],
           ["arcnc.sense", !!program && hasTouchSense(program)],
           ["arcnc.sim", simT > 0 || simPlaying],
           ["arcnc.export", !exportBlock],
@@ -1042,7 +1047,7 @@ export default function Home() {
                   {(
                     [
                       ["arcnc.reachable", !solution.unreachable.length],
-                      ["arcnc.collisionFree", solution.clear],
+                      ["arcnc.collisionFree", clearanceKnown ? solution.clear : null],
                       ["arcnc.touchSense", hasTouchSense(program)],
                       ["arcnc.sequence", program.sequenceOptimized],
                       ["arcnc.singularity", solution.singularitySafe],
@@ -1051,17 +1056,18 @@ export default function Home() {
                     <li key={k} className="flex items-center justify-between gap-2">
                       <span className="text-slate-600">{t(k)}</span>
                       <span className={ok ? "font-semibold text-emerald-700" : "font-semibold text-amber-700"}>
-                        {ok ? t("arcnc.yes") : t("arcnc.no")}
+                        {t(ok === null ? "arcnc.unchecked" : ok ? "arcnc.yes" : "arcnc.no")}
                       </span>
                     </li>
                   ))}
                 </ul>
-                {solution.nearest && (
+                {clearanceKnown && solution.nearest && (
                   <dl className="mt-2 space-y-1.5 border-t border-slate-200 pt-1.5 text-[11px]">
                     {(
                       [
                         ["clearance.fixed", solution.nearest.fixed],
                         ["clearance.work", solution.nearest.work],
+                        ["clearance.nozzle", solution.nearest.nozzle],
                       ] as const
                     ).map(([k, c]) => (
                       <div key={k}>
