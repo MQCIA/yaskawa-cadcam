@@ -15,7 +15,7 @@ Positioners available in the UI:
 
 | Positioner | Axes | Kind | Notes |
 |------------|------|------|-------|
-| **H1000D** (default) | 1 (horizontal rotary) | procedural | `frontend/components/H1000dPositioner.tsx` |
+| **TURN ST1** (default) / H1000D | 1 (horizontal rotary) | procedural | `frontend/components/H1000dPositioner.tsx` |
 | MotoPos D500 | 2 (tilt + rotate) | URDF | example, from ROS-Industrial |
 
 > **H1000D** has no public CAD/URDF, so it is drawn procedurally as a single-axis

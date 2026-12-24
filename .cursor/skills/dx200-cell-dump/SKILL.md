@@ -29,7 +29,10 @@ Tiny fixtures for tests: `backend/tests/fixtures/robot-cell/`.
 | Welder | `WELDER.DAT` → Motoweld-E 350A |
 | Example production job | `jobs/000.JBI` |
 | Robot pulses/deg | `params/RC.PRM` RC1G softlimits → already in `pulse_config.py` |
-| Station pulses/deg | `RBCALIB.DAT` + RC3G–RC6G |
+| Station pulses/deg | RC3G–RC6G `[980..981]` gear ratios × 4096 / 360 |
+| Rail pulses/mm | RC2G`[980]` = 25.716 mm per motor rev → 159.278 |
+| Link lengths | RC1G`[1,3,5,8,12]` in µm |
+| FK / station check | `RBCALIB.DAT` (ST3, ST4 only) → `tests/test_mechanics.py` |
 | Encoder PPR | `params/SV.PRM` SV1G (=4096) |
 | Weave `WEV#` | `WEAV.CND` (255) |
 | Arc start/end | `cnd/ARCSRT.CND`, `cnd/ARCEND.CND` (1000 each) |
@@ -41,15 +44,20 @@ Tiny fixtures for tests: `backend/tests/fixtures/robot-cell/`.
 - Jobs are **`///POSTYPE PULSE`**, not RECTAN (RECTAN only for offline review without IK).
 - Groups: **`RB1,BS1` + `ST1`**; moves `C# BC#` + `+MOVJ EC#`.
 - **`ARCON` / `ARCOF` without `ASF#`**; conditions via macros + `ARCSRT.CND`.
+- `V=` is **mm/s**; `MOVS` is a spline, touch sensing is `MOVL … SRCH RIN#(1)=ON`.
+- `ARCON` comes **after** the move onto the weld start.
+- JBI text is ASCII with CRLF; `'` comments only after `NOP`, at most 32 characters.
+- Robot X runs along the rail; IK targets the TOOL 0 TCP, not the flange.
+- ST1/ST2 position and rotation sign are **estimates** (no calibration block).
 - Default weave in samples: **`WVON WEV#(21)`**.
 - Never commit `CMOS.BIN` / full `params/` / huge CND if policy says so — catalog + fixtures are enough for CI.
 
 ## Workflow: change pulse export
 
-1. Confirm constants still match RC1G / RBCALIB (catalog + `pulse_config.py`).
+1. Confirm constants still match `RC.PRM` (`pulse_config.py`); keep `backend` and `frontend/lib` in step.
 2. Prefer emitting PULSE only when IK joints exist.
 3. Diff grammar against `jobs/000.JBI` (NPOS, GROUP, MACRO, WVON).
-4. Run `backend` pytest `test_pipeline.py` + `smoke_test.py`.
+4. Run `backend` pytest and `npm test` in `frontend`.
 
 ## Workflow: interpret an unknown dump file
 

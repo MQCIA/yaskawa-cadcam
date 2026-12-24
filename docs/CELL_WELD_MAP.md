@@ -1,5 +1,7 @@
 # Cell weld map — Motoweld ARGF, ARCSRT, WEAV, TouchSense
 
+All `V=` speeds are in mm/s (5.0 = 30 cm/min).
+
 Source dump: `backend/tests/fixtures/robot-cell/` (mirror of `reference/robot-cell-dx200`).
 Code of record: `backend/app/welding_config.py`, `frontend/lib/weldProgram.ts`.
 
@@ -12,7 +14,7 @@ Code of record: `backend/app/welding_config.py`, `frontend/lib/weldProgram.ts`.
 | Arc start file | `ARCSRT.CND` `//ARCSRT EN k` | Shared start template (see below) |
 | Arc end file | `ARCEND.CND` | Shared crater/end template (`160,16.0,80`) |
 | Weave | `WVON WEV#(n)` / `WEAV.CND` | Weave geometry for file **n** |
-| TouchSense | `MOVS` in `123123.JBI` | Search move before weld (no `SRCH` opcode in this dump’s gold jobs) |
+| TouchSense | `MOVL … SRCH RIN#(1)=ON` in `SRCH-*.JBI` | Search move before weld |
 
 Jobs never use `ARCON ASF#(...)` on this cell.
 
@@ -65,21 +67,18 @@ Also seen in jobs but not required for M3 UI: `WEV#(2)`, `22`, `23`, `24`, `25`.
 
 Default export weave: **`WEV#(21)`**.
 
-## TouchSense / search — `123123.JBI`
+## TouchSense / search — `SRCH-1D1.JBI`, `SRCH-2D1.JBI`
 
 ```
-MOVS C00001 BC00001 V=11.0  +MOVJ EC00001 VJ=0.78
-MOVS C00002 BC00002 V=11.0  +MOVJ EC00002 VJ=0.78
+MOVL P001 V=15.0 SRCH RIN#(1)=ON T=0.20 DIS=10.0
 ```
 
-| Field | Value |
-|-------|--------|
-| Opcode | `MOVS` |
-| Search speed | `V=11.0` (cm/min) |
-| Station sync | `+MOVJ EC# VJ=0.78` |
-| Groups | `RB1,BS1` + `ST2` in this job |
+The robot moves until the wire touches the part (`RIN#(1)`), at most `DIS` mm past the
+target. `SZUKAJ1.JBI` calls these jobs and welds afterwards. They are in the full dump only
+(see `_dump_scan.json`), so how the found offset is applied is not known here.
 
-CAD/CAM emits the same `MOVS` grammar for waypoints with `kind: "sense"` / `tag: "TOUCH"`.
+`MOVS` in `123123.JBI` is **spline interpolation**, not a search. The app used to emit it
+as TouchSense; it now leaves TouchSense points out of the exported job.
 
 ## Warning
 

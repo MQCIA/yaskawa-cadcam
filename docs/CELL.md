@@ -16,8 +16,9 @@ Parsed from `D:\YASKAWA\z robota` → `reference/robot-cell-dx200` (2026-09-15).
 
 ## Pulse scaling (mined)
 
-From `RC.PRM` / `RC1G` softlimits + MA2010 URDF limits, and `RBCALIB.DAT` station steps.
-Implemented in `backend/app/pulse_config.py` and `frontend/lib/weldProgram.ts` (`CELL_PULSE`).
+From `RC.PRM` (`RC1G` softlimits + MA2010 limits, `RC2G`–`RC6G` drive ratios).
+Implemented in `backend/app/pulse_config.py` and `frontend/lib/weldProgram.ts` (`CELL_PULSE`),
+checked against the controller's own calibration in `backend/tests/test_mechanics.py`.
 
 | Axis | Softlimit pulses (±) | Limit deg | ≈ pulses/deg |
 |------|----------------------|-----------|--------------|
@@ -27,10 +28,34 @@ Implemented in `backend/app/pulse_config.py` and `frontend/lib/weldProgram.ts` (
 | R | ±153430 | ±150 | **1022.87** |
 | B | +88222 / −132333 | +90 / −135 | **980.24** |
 | T | ±95499 | ±210 | **454.76** |
-| ST1 (TURN) | RBCALIB ΔE≈91771 / 90° | | **1019.69** |
-| BS1 (RECT-X) | park BC | | **878036** (park; mm lead TBD) |
+| ST1, ST2 (TURN-1) | gear 170:1 (`RC3G[980]`) | | **1934.22** |
+| ST3, ST4 axis 1 (tilt) | gear 119:1 (`RC5G[980]`) | | **1353.96** |
+| ST3, ST4 axis 2 (rotate) | gear 153:1 (`RC5G[981]`) | | **1740.80** |
+| BS1 (RECT-X) | 25.716 mm/rev (`RC2G[980]`) | | **159.278 pulses/mm** |
+
+The old station value 1019.69 read the `-91771` step in `RBCALIB.DAT` as 90°. FK of the
+calibration poses shows it is about 53° on axis 2 of ST3.
 
 Encoder resolution (`SV1G`): **4096**.
+
+## Robot mechanics
+
+- **Link lengths** `RC1G[1,3,5,8,12]` = 150 / 760 / 200 / 1082 / 100 mm (the MA2010 URDF agrees).
+- **Joint signs:** L+ leans forward, U+ raises the forearm, R/B/T turn about the negative URDF axes.
+- **Robot frame:** origin on the S axis at L-axis height, 505 mm above the mounting face.
+  X runs **along the rail**, ST1/ST2 are on +Y, ST3/ST4 on −Y.
+- **Tool angles:** fixed axes, `R = Rz·Ry·Rx`. TOOL 0 is a bent torch: its axis leaves the
+  flange at about 43°, 416 mm out. IK must solve for this TCP, not for the flange.
+- **Rail:** `BC# / 159.278` = position in the cell frame in mm; the park pulse 878036 is 5513 mm.
+- **Speeds:** `V=` is mm/s. The taught 3.3 / 4.2 / 5.0 / 5.8 / 6.7 / 7.5 are 20–45 cm/min in steps of 5.
+- **Weld start:** move onto the seam, then `TIMER`, `MACRO1`, `ARCON`, `WVON`.
+
+Evidence: FK of the `RBCALIB.DAT` poses lands within about 15 mm of the ST3 and ST4 origins
+stored by the controller (`SRANG`), and `1-DEFRO-5.JBI` turns ST3 by 363° for a full
+circumferential weld.
+
+**Not verified:** ST1 and ST2 have no calibration block. Their gear ratio rests on the
+parameter alone; the rotation sign, axis position and height are estimates from taught welds.
 
 ## Real job grammar (see `jobs/000.JBI`)
 
@@ -64,7 +89,7 @@ Full map: **[CELL_WELD_MAP.md](CELL_WELD_MAP.md)** · code: `backend/app/welding
 | `WEV#(15)` | 3 mm / 45° / 3 Hz |
 | `WEV#(16)` | 2 mm / 45°·0° / 2 Hz |
 | `WEV#(21)` | 4 mm L / 2 Hz — **default** production weave |
-| TouchSense | `123123.JBI`: `MOVS C# BC# V=11.0  +MOVJ EC# VJ=0.78` |
+| TouchSense | `SRCH-1D1.JBI`: `MOVL P001 V=15.0 SRCH RIN#(1)=ON T=0.20 DIS=10.0` |
 
 ## App integration
 
@@ -72,8 +97,9 @@ Full map: **[CELL_WELD_MAP.md](CELL_WELD_MAP.md)** · code: `backend/app/welding
 - Default positioner: **TURN-ST1** (`POSITIONER=TURN-ST1`)
 - Default JBI profile: **`ma2010_cell`**
 - Pass IK `joint_angles_deg` into `generate_jbi` / `/api/generate-jbi` → full **PULSE** C#
-- Without joints: C# stays RECTAN; BC/EC still use pulse units
-- Torch length in viewer ≈ **416 mm** from TOOL 0
+- Without joints the API writes a RECTAN listing marked `REVIEW ONLY`
+- The viewer computes joints in the browser (`frontend/lib/kinematics.ts`) and exports exactly
+  the joints it shows; it refuses to export when a point is out of reach
 
 Large binaries (`CMOS.BIN`, `ALL.PRM`, …) stay under `reference/` (gitignored).
 

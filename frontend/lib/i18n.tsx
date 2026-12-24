@@ -187,7 +187,7 @@ const pl: Dict = {
   "program.kind.approach": "Dojazd",
   "status.sequenceOptimized": "Zoptymalizowano kolejność spawania.",
   "status.touchSenseAdded":
-    "Dodano punkty TouchSense (tylko symulacja — zrzut sterownika nie zawiera instrukcji szukania).",
+    "Dodano punkty TouchSense (tylko symulacja — eksport SRCH wymaga jobów SRCH-* ze sterownika).",
   "arcnc.planMotion": "Planuj ruchy (auto)",
   "welds.tagTouch": "TOUCH",
   "program.kind.sense": "TouchSense",
@@ -352,7 +352,7 @@ const en: Dict = {
   "program.kind.sense": "TouchSense",
   "program.kind.travel": "Travel",
   "status.touchSenseAdded":
-    "Added TouchSense points (simulation only — the controller dump has no search instruction).",
+    "Added TouchSense points (simulation only — SRCH export needs the SRCH-* jobs from the controller).",
   "status.sequenceOptimized": "Optimized weld sequence.",
   "program.kind.approach": "Approach",
   "program.kind.weld": "Weld",

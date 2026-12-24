@@ -405,8 +405,8 @@ function jbiDate(d: Date): string {
  * DX200 job in the layout of 000.JBI: PULSE positions, GROUP1 RB1,BS1 +
  * GROUP2 of the station holding the part. Throws if any point is unreachable.
  *
- * TouchSense points are left out: the dump contains no search instruction, so
- * exporting them would only move the wire next to the part.
+ * TouchSense points are left out: the cell searches with MOVL ... SRCH RIN#(1)=ON
+ * and then shifts the path, and those SRCH-* jobs are not in this repository.
  */
 export function generateJbi(
   prog: WeldProgram,

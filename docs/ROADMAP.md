@@ -2,7 +2,7 @@
 
 Cel produktu: **offline CAD/CAM**, które z modelu 3D prowadzi do `.JBI` zgodnego z produkcyjną komórką (MA2010 + RECT-X + TURN + Motoweld), z walidacją w MotoSim **zanim** plik trafi na DX200.
 
-Stan dziś: prototyp UI + IK + eksport `ma2010_cell` (RECTAN albo PULSE po IK), dump CF skatalogowany, skalowanie impulsów wyciągnięte z RC1G/RBCALIB. DH i layout komórki nadal przybliżone — **nie gotowe na produkcję**.
+Stan dziś: prototyp UI + IK + eksport PULSE `ma2010_cell`. Kinematyka MA2010, tor i przełożenia stacji pochodzą z `RC.PRM` i zgadzają się z kalibracją sterownika (`backend/tests/test_mechanics.py`). Położenie i znak obrotu ST1/ST2 nadal szacowane — **nie gotowe na produkcję**.
 
 ---
 
@@ -76,8 +76,9 @@ flowchart LR
 |---|---------|-----------|
 | 1.1 | Skrypt `tools/compare_pulses.py`: C# z `jobs/*.JBI` → deg → (opcjonalnie FK) | Raport różnic vs softlimits / oczekiwane limity |
 | 1.2 | 5–10 **golden poses** z pendanta (deg + pulse + XYZ) | Tabela w `docs/CELL_POSES.md` |
-| 1.3 | RECT-X **pulses/mm** (lead / teach) | `base_mm_to_bc` bez samego park-pulse |
-| 1.4 | DH z MotoSim / datasheet MA2010 (zastąpić placeholdery) | FK vs pendant &lt; kilku mm na golden set |
+| 1.3 | ✅ RECT-X **159,278 imp./mm** (`RC2G[980]`) | `base_mm_to_bc` bez samego park-pulse |
+| 1.4 | ✅ Geometria MA2010 z `RC1G`; zostaje pomiar na pendancie | FK vs pendant &lt; kilku mm na golden set |
+| 1.6 | Zmierzyć oś, wysokość i znak obrotu ST1/ST2 | Wartości w `frontend/lib/cell.ts` z pomiaru, nie z szacunku |
 | 1.5 | Eksport UI: zawsze ścieżka IK → PULSE; jasny status gdy IK fail | Status PL/EN już częściowo; dokończyć UX |
 
 **Wyjście M1:** „draft PULSE” nadający się do dry-run w MotoSim na prostej spoiny.
