@@ -144,8 +144,28 @@ test("unreachable points are named and block the export", () => {
   const prog = buildDemoProgram();
   const cell = { railZ: RAIL_RANGE[0], rotateDeg: 0 };
   const sol = solveProgram(prog, cell);
-  assert.equal(sol.unreachable.length, prog.waypoints.length);
+  assert.equal(
+    sol.unreachable.length,
+    prog.waypoints.filter((w) => w.kind !== "sense").length,
+  );
   assert.throws(() => generateJbi(prog, sol, cell), /Unreachable: P001/);
+});
+
+test("touch points that are not exported cannot block or change the job", () => {
+  const now = new Date(0);
+  const prog = buildDemoProgram();
+  const far = {
+    ...prog,
+    waypoints: prog.waypoints.map((w) => (w.kind === "sense" ? { ...w, pos: [9, 9, 9] as V3 } : w)),
+  };
+  const sol = solveProgram(far, CELL);
+  assert.deepEqual(sol.unreachable, []);
+  assert.ok(sol.tcpClear && sol.singularitySafe);
+  assert.equal(sol.joints[1], null);
+  assert.equal(
+    generateJbi(far, sol, CELL, { now }),
+    generateJbi(prog, solveProgram(prog, CELL), CELL, { now }),
+  );
 });
 
 test("job follows the controller format and matches the simulated joints", () => {
@@ -193,4 +213,12 @@ test("reversing a seam keeps the order of speeds and tags", () => {
   assert.equal(weld[0].tag, "ARCON");
   assert.equal(weld[0].speed, 50);
   assert.equal(weld[weld.length - 1].tag, "ARCOF");
+
+  // Touch points move to the new start, on the seam side of it; the retract to the new end.
+  const sense = out.waypoints.filter((w) => w.kind === "sense");
+  assert.equal(sense.length, 2);
+  near(sense[1].pos, [end[0] - 0.03, end[1] + 0.04, end[2]], 1e-9);
+  const last = out.waypoints[out.waypoints.length - 1];
+  near(last.pos, [prog.seam[0][0], prog.seam[0][1] + 0.1, prog.seam[0][2] + 0.1], 1e-9);
+  assert.deepEqual(solveProgram(out, CELL).unreachable, []);
 });

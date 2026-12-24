@@ -112,6 +112,7 @@ const AIR_VJ = 50;
 export const DEMO_MOUNT: Vec3 = [STATIONS[0].pos[0], AXLE_Y + 0.03, STATIONS[0].pos[2]];
 
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const lerp = (a: Vec3, b: Vec3, t: number): Vec3 =>
   a.map((v, i) => v + (b[i] - v) * t) as Vec3;
 const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -136,11 +137,10 @@ const isArcSegment = (prog: WeldProgram, i: number) =>
 
 export const hasTouchSense = (prog: WeldProgram) => prog.waypoints.some((w) => w.kind === "sense");
 
-function sensePoints(seamStart: Vec3, dir: Vec3): Waypoint[] {
-  return [
-    [0, 0.04, 0.02] as Vec3,
-    [0.03, 0.04, 0] as Vec3,
-  ].map((offset) => ({
+/** Touch points beside the seam start; `next` is the following seam point. */
+function sensePoints(seamStart: Vec3, next: Vec3, dir: Vec3): Waypoint[] {
+  const along = lerp([0, 0, 0], sub(next, seamStart), 0.03 / (dist(next, seamStart) || 1));
+  return [[0, 0.04, 0.02] as Vec3, add(along, [0, 0.04, 0])].map((offset) => ({
     id: "",
     pos: add(seamStart, offset),
     dir,
@@ -176,7 +176,7 @@ export function buildDemoProgram(mount: Vec3 = DEMO_MOUNT, condition = 1): WeldP
     seam,
     waypoints: [
       { id: "", pos: add(seamStart, lift), dir, move: "MOVJ", speed: AIR_VJ, kind: "approach" },
-      ...sensePoints(seamStart, dir),
+      ...sensePoints(seamStart, seamEnd, dir),
       ...seam.map(
         (pos, i): Waypoint => ({
           id: "",
@@ -203,11 +203,12 @@ export function ensureTouchSense(prog: WeldProgram): WeldProgram {
   const first = prog.waypoints.findIndex((w) => w.kind === "weld");
   if (hasTouchSense(prog) || first < 0) return prog;
   const start = prog.waypoints[first];
+  const next = prog.waypoints[first + 1] ?? start;
   return finish({
     ...prog,
     waypoints: [
       ...prog.waypoints.slice(0, first),
-      ...sensePoints(start.pos, start.dir),
+      ...sensePoints(start.pos, next.pos, start.dir),
       ...prog.waypoints.slice(first),
     ],
   });
@@ -224,18 +225,23 @@ export function optimizeSequence(prog: WeldProgram): WeldProgram {
   ) {
     return { ...prog, sequenceOptimized: true };
   }
+  const endShift = sub(weld[0].pos, weld[weld.length - 1].pos);
   let i = weld.length;
-  return finish({
+  const reversed = finish({
     ...prog,
     sequenceOptimized: true,
     seam: [...prog.seam].reverse(),
     // Speed and tags belong to the position in the sequence, not to the point.
-    waypoints: prog.waypoints.map((w) => {
-      if (w.kind !== "weld") return w;
-      i -= 1;
-      return { ...w, pos: weld[i].pos, dir: weld[i].dir };
-    }),
+    waypoints: prog.waypoints
+      .filter((w) => w.kind !== "sense")
+      .map((w) => {
+        if (w.kind === "retract") return { ...w, pos: add(w.pos, endShift) };
+        if (w.kind !== "weld") return w;
+        i -= 1;
+        return { ...w, pos: weld[i].pos, dir: weld[i].dir };
+      }),
   });
+  return hasTouchSense(prog) ? ensureTouchSense(reversed) : reversed;
 }
 
 export const planMotions = (prog: WeldProgram) => optimizeSequence(ensureTouchSense(prog));
@@ -281,9 +287,9 @@ export type CellState = { railZ: number; rotateDeg: number };
 
 export type ProgramSolution = {
   joints: (number[] | null)[];
-  /** Ids of the waypoints the robot cannot reach. */
+  /** Ids of the exported waypoints the robot cannot reach. */
   unreachable: string[];
-  /** TCP path only: arm and torch bodies are not checked. */
+  /** TCP path of the exported job only: arm and torch bodies are not checked. */
   tcpClear: boolean;
   singularitySafe: boolean;
   poseFor: (pos: Vec3, dir: Vec3) => Pose;
@@ -314,13 +320,17 @@ function cellBoxes(railZ: number): Box[] {
   ];
 }
 
-/** True when the TCP air moves stay clear of the part and the drawn cell. */
+/** TouchSense points are simulated but not exported, see `generateJbi`. */
+const isExported = (w: Waypoint) => w.kind !== "sense";
+
+/** True when the exported TCP air moves stay clear of the part and the drawn cell. */
 export function isTcpClear(prog: WeldProgram, { railZ, rotateDeg }: CellState): boolean {
   const station = nearestStation(prog.mount);
   const boxes = cellBoxes(railZ);
-  return prog.waypoints.slice(1).every((b, i) => {
-    if (isArcSegment(prog, i)) return true;
-    const a = prog.waypoints[i];
+  const job = prog.waypoints.filter(isExported);
+  return job.slice(1).every((b, i) => {
+    const a = job[i];
+    if (a.kind === "weld" && b.kind === "weld") return true;
     const scene = (w: Waypoint) => partToScene(w.pos, station, rotateDeg);
     return (
       !prog.plates.some((box) => hits(a.pos, b.pos, box, 0)) &&
@@ -329,7 +339,10 @@ export function isTcpClear(prog: WeldProgram, { railZ, rotateDeg }: CellState): 
   });
 }
 
-/** Solve every waypoint for the current rail and table position. */
+/**
+ * Solve every waypoint for the current rail and table position. TouchSense
+ * points follow the exported path and never influence it.
+ */
 export function solveProgram(prog: WeldProgram, cell: CellState): ProgramSolution {
   const station = nearestStation(prog.mount);
   const toRobotDir = (d: Vec3) => sceneDirToRobot(partDirToScene(d, cell.rotateDeg));
@@ -341,19 +354,30 @@ export function solveProgram(prog: WeldProgram, cell: CellState): ProgramSolutio
   });
 
   const wps = prog.waypoints;
-  const { joints, rollDeg } = solvePath(
-    (i, roll) => poseFor(wps[i].pos, wps[i].dir, roll),
-    wps.length,
+  const job = wps.filter(isExported);
+  const { joints: jobJoints, rollDeg } = solvePath(
+    (i, roll) => poseFor(job[i].pos, job[i].dir, roll),
+    job.length,
   );
+  let near = jobJoints.find(Boolean) ?? null;
+  let k = 0;
+  const joints = wps.map((w) => {
+    const q = isExported(w)
+      ? jobJoints[k++]
+      : near && ikNear(poseFor(w.pos, w.dir, rollDeg), near);
+    near = q ?? near;
+    return q;
+  });
   return {
     joints,
-    unreachable: wps.filter((_, i) => !joints[i]).map((w) => w.id),
+    unreachable: job.filter((_, i) => !jobJoints[i]).map((w) => w.id),
     tcpClear: isTcpClear(prog, cell),
     // B near zero lines up R and T; a large step between neighbouring points
     // means the wrist or elbow flips on the way.
-    singularitySafe: joints.every(
-      (q, i) => q && Math.abs(q[4]) > 5 && (!i || !joints[i - 1] || maxStep(q, joints[i - 1]!) < 45),
-    ),
+    singularitySafe: jobJoints.every((q, i) => {
+      const prev = jobJoints[i - 1];
+      return q && Math.abs(q[4]) > 5 && (!prev || maxStep(q, prev) < 45);
+    }),
     poseFor: (pos, dir) => poseFor(pos, dir, rollDeg),
   };
 }
@@ -403,7 +427,7 @@ function jbiDate(d: Date): string {
 
 /**
  * DX200 job in the layout of 000.JBI: PULSE positions, GROUP1 RB1,BS1 +
- * GROUP2 of the station holding the part. Throws if any point is unreachable.
+ * GROUP2 of the station holding the part. Throws if an exported point is unreachable.
  *
  * TouchSense points are left out: the cell searches with MOVL ... SRCH RIN#(1)=ON
  * and then shifts the path, and those SRCH-* jobs are not in this repository.
@@ -417,7 +441,7 @@ export function generateJbi(
   if (sol.unreachable.length) throw new Error(`Unreachable: ${sol.unreachable.join(", ")}`);
   const pts = prog.waypoints
     .map((w, i) => ({ w, q: sol.joints[i]! }))
-    .filter(({ w }) => w.kind !== "sense");
+    .filter(({ w }) => isExported(w));
   const sch = prog.schedule;
   const no = (i: number) => String(i).padStart(5, "0");
   const bc = Math.round(railToCellMm(cell.railZ) * CELL_PULSE.railPerMm);
