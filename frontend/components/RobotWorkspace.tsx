@@ -116,10 +116,12 @@ function SelectedRobot({
 function SelectedPositioner({
   positioner,
   position,
+  span,
   tilt,
   rotate,
 }: {
   positioner: PositionerModel;
+  span: number;
   position: [number, number, number];
   tilt: number;
   rotate: number;
@@ -131,7 +133,7 @@ function SelectedPositioner({
   if (positioner.kind === "procedural") {
     return (
       <group position={position} rotation={yaw}>
-        <H1000dPositioner rotateDeg={rotate} color={positioner.color} />
+        <H1000dPositioner span={span} rotateDeg={rotate} color={positioner.color} />
       </group>
     );
   }
@@ -237,12 +239,13 @@ export default function RobotWorkspace({
 
       {/* Two work stations, each with its own positioner */}
       {positioner &&
-        STATIONS.map(({ id, pos }, i) => (
+        STATIONS.map(({ id, pos, pedestalSpan }, i) => (
           <group key={`station-${i}`}>
             <Suspense key={`pos-${positioner.id}-${i}`} fallback={null}>
               <SelectedPositioner
                 positioner={positioner}
                 position={pos}
+                span={pedestalSpan}
                 tilt={stations[i]?.tilt ?? 0}
                 rotate={stations[i]?.rotate ?? 0}
               />
@@ -270,7 +273,7 @@ export default function RobotWorkspace({
         <Seam key={i} seg={s} />
       ))}
 
-      <OrbitControls makeDefault enableDamping target={[0.8, 0.9, 1.9]} />
+      <OrbitControls makeDefault enableDamping target={[0.8, 0.9, 2.1]} />
     </Canvas>
     </div>
   );

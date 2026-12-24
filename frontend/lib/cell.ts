@@ -4,8 +4,10 @@
 // kinematics.ts) has X = scene Z, Y = scene X, Z = scene Y.
 //
 // Rail scale and the robot are exact. Station positions and heights are
-// ESTIMATES from where the taught ST1/ST2 welds lie; the controller holds no
-// calibration block for these two stations. Measure them before trusting a job.
+// ESTIMATES: the controller holds no calibration block for ST1/ST2. Centres come
+// from the span of the taught welds; the pedestals stand as close together as
+// the taught arm and torch poses allow, so the real ones can only be further
+// apart. Measure them before trusting a job.
 
 import type { M3, V3 } from "./kinematics";
 
@@ -24,12 +26,14 @@ export const railToCellMm = (railZ: number) => RAIL_CENTRE_MM + railZ * 1000;
 
 /** Height of the table rotation axis; it runs along the rail. */
 export const AXLE_Y = 0.95;
-export const STATIONS: { id: string; pos: V3 }[] = [
-  { id: "ST1", pos: [1.4, 0, 2.2] },
-  { id: "ST2", pos: [1.7, 0, -1.9] },
+export const STATIONS: { id: "ST1" | "ST2"; pos: V3; pedestalSpan: number }[] = [
+  { id: "ST1", pos: [1.4, 0, 2.37], pedestalSpan: 2.4 },
+  { id: "ST2", pos: [1.7, 0, -2.25], pedestalSpan: 3.0 },
 ];
-/** Pedestal footprint and spacing, as drawn by H1000dPositioner. */
-export const PEDESTAL = { offsetZ: 0.85, sizeX: 0.6, sizeZ: 0.34 };
+/** Pedestal column footprint; the drive housing reaches inwards from its centre. */
+export const PEDESTAL = { sizeX: 0.6, sizeZ: 0.34, housingRadius: 0.18, housingLength: 0.26 };
+/** Table frame: depth across the axis, and how much shorter it is than the span. */
+export const TABLE = { depth: 0.95, bar: 0.07, height: 0.06, gap: 0.7 };
 
 export function nearestStation(mount: V3): number {
   let best = 0;

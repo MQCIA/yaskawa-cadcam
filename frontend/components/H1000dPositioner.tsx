@@ -1,5 +1,7 @@
 "use client";
 
+import { AXLE_Y, PEDESTAL, TABLE } from "@/lib/cell";
+
 const deg2rad = (d: number) => (d * Math.PI) / 180;
 
 /**
@@ -17,19 +19,21 @@ export default function H1000dPositioner({
   rotateDeg = 0,
   position = [0, 0, 0],
   color = 0x9aa4b2,
+  span,
 }: {
+  /** Distance between the two pedestal centres [m]. */
+  span: number;
   rotateDeg?: number;
   position?: [number, number, number];
   color?: number;
 }) {
-  const axisHeight = 0.95; // height of the rotation axis
-  const span = 1.7; // distance between the two pedestal centres
+  const axisHeight = AXLE_Y;
   const accent = 0x00a3e0;
 
-  const frameLenX = span - 0.7; // table length along the rotation axis
-  const frameDepthZ = 0.95; // table depth
-  const bar = 0.07; // frame bar cross-section
-  const barH = 0.06;
+  const frameLenX = span - TABLE.gap; // table length along the rotation axis
+  const frameDepthZ = TABLE.depth;
+  const bar = TABLE.bar; // frame bar cross-section
+  const barH = TABLE.height;
 
   return (
     <group position={position}>
@@ -43,16 +47,16 @@ export default function H1000dPositioner({
           </mesh>
           {/* Column up to the rotation axis */}
           <mesh position={[0, axisHeight / 2, 0]} castShadow>
-            <boxGeometry args={[0.34, axisHeight, 0.6]} />
+            <boxGeometry args={[PEDESTAL.sizeZ, axisHeight, PEDESTAL.sizeX]} />
             <meshStandardMaterial color={color} metalness={0.2} roughness={0.7} />
           </mesh>
           {/* Bearing / drive housing on the axis, cylinder along X facing inward */}
           <mesh
-            position={[-sx * 0.13, axisHeight, 0]}
+            position={[(-sx * PEDESTAL.housingLength) / 2, axisHeight, 0]}
             rotation={[0, 0, Math.PI / 2]}
             castShadow
           >
-            <cylinderGeometry args={[0.18, 0.18, 0.26, 32]} />
+            <cylinderGeometry args={[PEDESTAL.housingRadius, PEDESTAL.housingRadius, PEDESTAL.housingLength, 32]} />
             <meshStandardMaterial color={color} metalness={0.3} roughness={0.6} />
           </mesh>
         </group>
