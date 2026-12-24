@@ -21,7 +21,7 @@ RCONF, MACRO numbers and weave files (WEV#) are cell-specific.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -167,6 +167,43 @@ def _move_opcode_for_point(
     return "MOVL"
 
 
+def _repeat_arc_starts(
+    points: list[dict], segments: list[WeldSegment]
+) -> tuple[list[int], list[dict], list[WeldSegment]]:
+    """Repeat the start point of every circular weld as its first ``MOVC`` point.
+
+    Production jobs (``1.JBI``) reach the start with a plain move, strike the arc
+    and open the circle with a copy of that same point, because the controller
+    builds an arc from ``MOVC`` points only. Returns the source index of each
+    output point, the output points and the re-indexed segments.
+    """
+    circular = {
+        s.start_index
+        for s in segments
+        if s.end_index > s.start_index
+        and _move_opcode_for_point(
+            points[s.start_index + 1], s.start_index + 1, segments, in_weld=True
+        )
+        == "MOVC"
+    }
+    source: list[int] = []
+    out: list[dict] = []
+    for i, p in enumerate(points):
+        source.append(i)
+        out.append(p)
+        if i in circular:
+            source.append(i)
+            out.append({**p, "move_type": "MOVC"})
+
+    def shifted(i: int) -> int:
+        return i + sum(c < i for c in circular)
+
+    return source, out, [
+        replace(s, start_index=shifted(s.start_index), end_index=shifted(s.end_index))
+        for s in segments
+    ]
+
+
 def generate_jbi(
     cartesian_points: list[dict],
     weld_segments: list[WeldSegment] | None = None,
@@ -186,7 +223,8 @@ def generate_jbi(
     comes from ``station_deg`` or each point's ``ec`` field.
 
     Points / weld segments with ``move_type="MOVC"`` emit INFORM ``MOVC``
-    (pipe arcs in ``12.JBI`` / ``123.JBI``; ≥3 points per arc).
+    (pipe arcs in ``12.JBI`` / ``123.JBI``; ≥3 points per arc). Their start point
+    is written twice, see ``_repeat_arc_starts``.
     """
     cfg = config or PostprocessorConfig()
     weld_segments = weld_segments or []
@@ -195,6 +233,20 @@ def generate_jbi(
     elif cfg.profile == "ma2010_cell":
         cfg.use_station_axis = True
         station_deg = [0.0] * len(cartesian_points)
+
+    source, points, weld_segments = _repeat_arc_starts(cartesian_points, weld_segments)
+    if len(source) != len(cartesian_points):
+        for name, rows in (
+            ("station_deg", station_deg),
+            ("joint_angles_deg", joint_angles_deg),
+            ("ec_pulses", ec_pulses),
+        ):
+            if rows is not None and len(rows) != len(cartesian_points):
+                raise ValueError(f"{name} length must match number of points")
+        station_deg = station_deg and [station_deg[i] for i in source]
+        joint_angles_deg = joint_angles_deg and [joint_angles_deg[i] for i in source]
+        ec_pulses = ec_pulses and [ec_pulses[i] for i in source]
+    cartesian_points = points
 
     if cfg.profile == "ma2010_cell":
         return _generate_ma2010_cell(
@@ -288,11 +340,8 @@ def _generate_ma2010_cell(
 
         if i in arc_on_at:
             seg = arc_on_at[i]
-            weld_op = str(seg.move_type or opcode or "MOVL").upper()
-            if weld_op not in ("MOVL", "MOVC"):
-                weld_op = "MOVL"
             lines.append(
-                f"{weld_op} {c} {bc} V={_fmt1(cfg.approach_speed)} DEC=20  "
+                f"MOVL {c} {bc} V={_fmt1(cfg.approach_speed)} DEC=20  "
                 f"+MOVJ {ec} VJ={_fmt(cfg.joint_speed_pct, 2)}"
             )
             # Strike the arc only once the torch stands on the weld start (000.JBI).
@@ -406,10 +455,7 @@ def _generate_cartesian_review(
             lines.append(f"MOVJ {tag}{ec} VJ={_fmt(cfg.joint_speed_pct, 1)}")
         elif i in arc_on_at:
             seg = arc_on_at[i]
-            weld_op = str(seg.move_type or opcode or "MOVL").upper()
-            if weld_op not in ("MOVL", "MOVC"):
-                weld_op = "MOVL"
-            lines.append(f"{weld_op} {tag}{ec} V={_fmt(seg.weld_speed, 1)}")
+            lines.append(f"MOVL {tag}{ec} V={_fmt(seg.weld_speed, 1)}")
             lines.append(_weld_comment(seg.arc_file))
             lines.append("ARCON")
         else:

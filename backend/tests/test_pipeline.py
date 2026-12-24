@@ -258,9 +258,28 @@ def test_jbi_movc_and_per_point_ec():
     ]
     segs = [WeldSegment(1, 3, weld_speed=5.0, arc_file=1, move_type="MOVC")]
     jbi = generate_jbi(pts, segs, PostprocessorConfig(), station_deg=[0.0] * 5)
-    assert "MOVC C00001 BC00001 V=50.0 DEC=20  +MOVJ EC00001" in jbi
-    assert "MOVC C00002 BC00002 V=5.0" in jbi
-    assert "MOVC C00003" in jbi
+    lines = jbi.splitlines()
+    # As in 1.JBI: plain move to the start, arc on, then MOVC from a copy of it.
+    start = lines.index("MOVL C00001 BC00001 V=50.0 DEC=20  +MOVJ EC00001 VJ=80.00")
+    on = lines.index("ARCON")
+    moves = [(i, ln.split()[:2]) for i, ln in enumerate(lines) if ln.startswith("MOV")]
+    assert start < on
+    assert [m for i, m in moves if i > on] == [
+        ["MOVC", "C00002"],
+        ["MOVC", "C00003"],
+        ["MOVC", "C00004"],
+        ["MOVJ", "C00005"],
+    ]
+    pos = {ln[:6]: ln[7:] for ln in lines if ln.startswith("C0")}
+    assert pos["C00001"] == pos["C00002"]
+    assert "///NPOS 6,6,6,0,0,0" in lines
+    assert lines.index("ARCOF") == next(i for i, m in moves if m[1] == "C00004") + 1
+    review = generate_jbi(pts, segs, PostprocessorConfig(profile="cartesian_review"))
+    assert review.index("MOVL C00001") < review.index("ARCON") < review.index("MOVC C00002")
+    joints = [[float(i), 0, 0, 0, -30, 0] for i in range(5)]
+    pulse = generate_jbi(pts, segs, PostprocessorConfig(), joint_angles_deg=joints).splitlines()
+    pos = {ln[:6]: ln[7:] for ln in pulse if ln.startswith("C0")}
+    assert pos["C00001"] == pos["C00002"] != pos["C00003"]
     # Air approach stays MOVJ.
     assert "MOVJ C00000" in jbi
 
