@@ -1,8 +1,6 @@
 fastapi>=0.111
 uvicorn[standard]>=0.30
 numpy>=1.26
-roboticstoolbox-python>=1.1.1
-spatialmath-python>=1.1.10
 trimesh>=4.4
 shapely>=2.0
 mapbox_earcut>=1.0

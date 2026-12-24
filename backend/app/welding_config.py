@@ -12,7 +12,6 @@ Mined from CF dump fixtures (`backend/tests/fixtures/robot-cell/`, same files as
     comment/aux lines; Motoweld synergic curves live in ``WELDER.DAT`` /
     ``WELDUDEF.DAT``.
   * ``WEAV.CND`` — ``WEV#(1|15|16|21)`` amplitudes / angles / frequency.
-  * ``123123.JBI`` — TouchSense search uses ``MOVS … V=11.0 +MOVJ EC# VJ=0.78``.
 
 See ``docs/CELL_WELD_MAP.md`` and ``docs/CELL.md``.
 
@@ -86,7 +85,7 @@ class WeldSchedule:
     current_a: float
     voltage_v: float
     wire_speed: float
-    travel_speed: float
+    travel_speed: float  # V= in mm/s
     gas: str = "CO2/Mix (cell)"
     process: str = "Motoweld"
     default_weave: int = 21
@@ -192,23 +191,6 @@ WEAVE_FILES: dict[int, WeaveFile] = {
 }
 
 DEFAULT_WEAVE_NO = 21
-
-
-# ---------------------------------------------------------------------------
-# TouchSense / search (123123.JBI)
-# ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class TouchSenseConfig:
-    """INFORM search move matching ``123123.JBI``."""
-
-    opcode: str = "MOVS"
-    search_speed_cm_min: float = 11.0  # V=11.0 on MOVS
-    station_vj: float = 0.78  # +MOVJ EC# VJ=0.78
-    reference_job: str = "123123.JBI"
-
-
-TOUCH_SENSE = TouchSenseConfig()
 
 
 @dataclass

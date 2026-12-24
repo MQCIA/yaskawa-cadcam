@@ -2,7 +2,7 @@
 End-to-end demo of the whole pipeline (no server required):
 
   CAD mesh  ->  seam detection  ->  path planning  ->  inverse kinematics
-            ->  DX200 .JBI job (with Lorch S8 ARCON conditions)
+            ->  DX200 .JBI job (Motoweld ARGF conditions)
 
 Generates an L-bracket, runs every phase, and writes the resulting job to
 ``out/WELD_AUTO.JBI``. Run:  python pipeline_example.py
@@ -48,7 +48,7 @@ def main() -> None:
           f"weld segments: {len(planned.weld_segments)}")
 
     # Phase 2: inverse kinematics
-    ik = solve_ik_path(planned.points)
+    ik = solve_ik_path(planned.points, free_tool_roll=True)
     reached = sum(d["success"] for d in ik["diagnostics"])
     print(f"[3] IK solved: {reached}/{len(ik['diagnostics'])} points reachable "
           f"(all_reachable={ik['all_reachable']})")
@@ -67,7 +67,7 @@ def main() -> None:
     print(f"[4] Wrote {out} ({len(jbi.splitlines())} lines)")
     print("\n--- first 20 lines ---")
     print("\n".join(jbi.splitlines()[:20]))
-    print("\nNOTE: placeholder kinematics/params -- validate in MotoSim before use.")
+    print("\nNOTE: prototype output -- validate in MotoSim before use.")
 
 
 if __name__ == "__main__":

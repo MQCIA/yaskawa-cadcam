@@ -3,12 +3,10 @@ Yaskawa DX200 postprocessor: path -> INFORM III ``.JBI`` job.
 
 Two profiles (``PostprocessorConfig.profile``):
 
-* ``ma2010_cell`` (default) — matches the production dump in
-  ``reference/robot-cell-dx200``:
-  TOOL 0, GROUP1 RB1,BS1 + GROUP2 ST1, ARCON/ARCOF, WVON, MACRO1, coordinated
-  ``+MOVJ EC#``. When ``joint_angles_deg`` is supplied, C#/BC#/EC# are emitted
-  as ``///POSTYPE PULSE`` (cell teach format). Otherwise C# stays RECTAN for
-  offline review and only EC#/BC# use pulse units.
+* ``ma2010_cell`` (default) — grammar of the production jobs: TOOL 0, GROUP1
+  RB1,BS1 + GROUP2 ST1..ST4, ARCON/ARCOF, WVON, MACRO1, coordinated ``+MOVJ EC#``.
+  With ``joint_angles_deg`` C#/BC#/EC# are ``///POSTYPE PULSE`` (the teach
+  format); without them C# is a RECTAN listing in the robot frame, for review only.
 
 * ``cartesian_review`` — earlier DROP01-style USER/RECTAN + single-group ST1
   layout (handy for MotoSim / docs).
@@ -29,12 +27,13 @@ from pathlib import Path
 
 from .pulse_config import (
     CELL_PULSE,
-    STATION_PULSES_PER_DEGREE,
     base_mm_to_bc,
+    check_softlimits,
     deg_to_joint_pulses,
     station_deg_to_ec,
 )
-from .welding_config import LORCH_S8_SCHEDULES, WeldSchedule
+from .robot_config import TOOL0_TCP_MM
+from .welding_config import LORCH_S8_SCHEDULES, WeldSchedule, get_schedule
 
 
 @dataclass
@@ -43,7 +42,7 @@ class WeldSegment:
 
     start_index: int
     end_index: int
-    weld_speed: float = 5.0  # V= travel (matches cell jobs ~5.0–7.5)
+    weld_speed: float = 5.0  # V= in mm/s (5.0 = 30 cm/min)
     arc_file: int = 1
     weave_no: int = 21  # WEV#(21) from WEAV.CND — default production weave
     # INFORM move for weld samples: MOVL (line) or MOVC (circle, ≥3 pts).
@@ -58,20 +57,20 @@ class PostprocessorConfig:
     user_frame: int = 1
     # "ma2010_cell" | "cartesian_review"
     profile: str = "ma2010_cell"
-    move_speed: float = 80.0  # air VJ= on the production cell
-    weld_speed: float = 5.0
+    move_speed: float = 80.0  # cartesian_review air V=
+    weld_speed: float = 5.0  # mm/s
+    approach_speed: float = 50.0  # mm/s, linear move onto the weld start
     joint_speed_pct: float = 80.0
     rconf: str = "0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0"
     use_station_axis: bool = True
-    station_pulses_per_deg: float = STATION_PULSES_PER_DEGREE
+    station: str = "ST1"  # GROUP2; also selects the EC# gear ratio
+    base_mm: float | None = None  # rail position in the cell frame; None = 000.JBI park
+    units: str = "m"  # units of x,y,z in the input points: "m" | "mm"
     joint_approach: bool = True
-    # Production TOOL 0 tip Z ≈ 415.7 mm (informational / comments).
-    tool_tcp_mm: tuple[float, float, float] = (-54.280, 1.052, 415.702)
     default_weave: int = 21
-    macro_arg: int = 8  # MACRO1 MJ#(0) ARGF8 seen before ARCON
+    macro_arg: int | None = None  # ARGF override; default comes from the weld condition
     # Emit full PULSE C# when True and joint_angles_deg is provided.
     prefer_pulse: bool = True
-    base_park_pulse: int = CELL_PULSE.base_park_pulse
     robot_pulses_per_degree: list[float] = field(
         default_factory=lambda: list(CELL_PULSE.robot_pulses_per_degree)
     )
@@ -100,12 +99,9 @@ def _weld_comment(cond_no: int) -> str:
     )
 
 
-def _to_mm(v: float) -> float:
-    return v * 1000.0 if abs(v) < 10 else v
-
-
-def _station_pulse(deg: float, pulses_per_deg: float) -> int:
-    return int(round(deg * pulses_per_deg))
+def _xyz_mm(p: dict, units: str) -> tuple[float, float, float]:
+    k = {"m": 1000.0, "mm": 1.0}[units]
+    return p["x"] * k, p["y"] * k, p["z"] * k
 
 
 def _ec_from_point(p: dict, fallback: tuple[int, int]) -> tuple[int, int]:
@@ -143,9 +139,7 @@ def _resolve_ec_pairs(
         raise ValueError("station_deg length must match number of points")
     pairs: list[tuple[int, int]] = []
     for i, p in enumerate(cartesian_points):
-        base = station_deg_to_ec(
-            station_deg[i], pulses_per_degree=cfg.station_pulses_per_deg
-        )
+        base = station_deg_to_ec(station_deg[i], station=cfg.station)
         pairs.append(_ec_from_point(p, base))
     return pairs
 
@@ -247,12 +241,8 @@ def _generate_ma2010_cell(
     else:
         lines.append("' Offline RECTAN review — supply IK joints for PULSE C#")
     lines.append(
-        f"' Cell: MA2010 + RECT-X (BS1) + TURN (ST1); TOOL0 TCP mm "
-        f"{cfg.tool_tcp_mm[0]},{cfg.tool_tcp_mm[1]},{cfg.tool_tcp_mm[2]}"
-    )
-    lines.append(
-        f"' Station pulses/deg~{cfg.station_pulses_per_deg:.4f}; "
-        f"BC park={cfg.base_park_pulse}"
+        f"' Cell: MA2010 + RECT-X (BS1) + TURN ({cfg.station}); TOOL0 TCP mm "
+        f"{TOOL0_TCP_MM[0]},{TOOL0_TCP_MM[1]},{TOOL0_TCP_MM[2]}"
     )
     lines.append(
         "' MOVC = circular weld (≥3 pts, 12/123.JBI); "
@@ -267,22 +257,23 @@ def _generate_ma2010_cell(
         lines.append("///PULSE")
         for i, q in enumerate(joint_angles_deg):  # type: ignore[arg-type]
             pulses = deg_to_joint_pulses(q, cfg.robot_pulses_per_degree)
+            check_softlimits(pulses)
             lines.append(f"C{i:05d}={','.join(str(p) for p in pulses)}")
     else:
-        lines.append("///POSTYPE USER")
+        lines.append("///POSTYPE ROBOT")
         lines.append("///RECTAN")
         lines.append(f"///RCONF {cfg.rconf}")
         for i, p in enumerate(cartesian_points):
-            x, y, z = _to_mm(p["x"]), _to_mm(p["y"]), _to_mm(p["z"])
+            x, y, z = _xyz_mm(p, cfg.units)
             rx, ry, rz = p.get("rx", 0.0), p.get("ry", 0.0), p.get("rz", 0.0)
             lines.append(
                 f"C{i:05d}={_fmt3(x)},{_fmt3(y)},{_fmt3(z)},"
                 f"{_fmt(rx)},{_fmt(ry)},{_fmt(rz)}"
             )
 
-    lines.append(f"' BC# RECT-X park pulse ({cfg.base_park_pulse})")
+    bc_pulse = base_mm_to_bc(cfg.base_mm)
     for i in range(npos):
-        lines.append(f"BC{i:05d}={base_mm_to_bc(park_pulse=cfg.base_park_pulse)}")
+        lines.append(f"BC{i:05d}={bc_pulse}")
 
     if not use_pulse:
         lines.append("///POSTYPE PULSE")
@@ -294,7 +285,7 @@ def _generate_ma2010_cell(
     lines.append(f"///DATE {datetime.now().strftime('%Y/%m/%d %H:%M')}")
     lines.append("///ATTR SC,RW")
     lines.append("///GROUP1 RB1,BS1")
-    lines.append("///GROUP2 ST1")
+    lines.append(f"///GROUP2 {cfg.station}")
     lines.append("NOP")
 
     weave_on = False
@@ -310,19 +301,24 @@ def _generate_ma2010_cell(
 
         if i in arc_on_at:
             seg = arc_on_at[i]
-            lines.append("TIMER T=0.50")
-            lines.append(f"MACRO1 MJ#(0) ARGF{cfg.macro_arg}")
-            lines.append(_weld_comment(seg.arc_file))
-            lines.append("ARCON")
-            lines.append(f"WVON WEV#({seg.weave_no})")
-            weave_on = True
             weld_op = str(seg.move_type or opcode or "MOVL").upper()
             if weld_op not in ("MOVL", "MOVC"):
                 weld_op = "MOVL"
             lines.append(
-                f"{weld_op} {c} {bc} V={_fmt1(seg.weld_speed)} DEC=20  "
+                f"{weld_op} {c} {bc} V={_fmt1(cfg.approach_speed)} DEC=20  "
                 f"+MOVJ {ec} VJ={_fmt(cfg.joint_speed_pct, 2)}"
             )
+            # Strike the arc only once the torch stands on the weld start (000.JBI).
+            argf = cfg.macro_arg
+            if argf is None:
+                argf = get_schedule(seg.arc_file).lorch_job
+            lines.append("TIMER T=0.50")
+            lines.append(f"MACRO1 MJ#(0) ARGF{argf}")
+            lines.append(_weld_comment(seg.arc_file))
+            lines.append("ARCON")
+            if seg.weave_no:
+                lines.append(f"WVON WEV#({seg.weave_no})")
+                weave_on = True
         elif use_joint or opcode == "MOVJ":
             lines.append(
                 f"MOVJ {c} {bc} VJ={_fmt(cfg.joint_speed_pct, 2)} DEC=20  "
@@ -382,7 +378,7 @@ def _generate_cartesian_review(
     lines.append(f"///RCONF {cfg.rconf}")
 
     for i, p in enumerate(cartesian_points):
-        x, y, z = _to_mm(p["x"]), _to_mm(p["y"]), _to_mm(p["z"])
+        x, y, z = _xyz_mm(p, cfg.units)
         rx, ry, rz = p.get("rx", 0.0), p.get("ry", 0.0), p.get("rz", 0.0)
         lines.append(
             f"C{i:05d}={_fmt3(x)},{_fmt3(y)},{_fmt3(z)},"
@@ -398,7 +394,7 @@ def _generate_cartesian_review(
         elif station_deg is not None:
             for i, ang in enumerate(station_deg):
                 lines.append(
-                    f"EC{i:05d}={_station_pulse(ang, cfg.station_pulses_per_deg)}"
+                    f"EC{i:05d}={station_deg_to_ec(ang, station=cfg.station)[0]}"
                 )
 
     lines.append("//INST")
@@ -406,7 +402,7 @@ def _generate_cartesian_review(
     lines.append("///ATTR SC,RW,RJ")
     lines.append(f"////FRAME USER {cfg.user_frame}")
     if cfg.use_station_axis:
-        lines.append("///GROUP1 RB1,ST1")
+        lines.append(f"///GROUP1 RB1,{cfg.station}")
     else:
         lines.append("///GROUP1 RB1")
     lines.append("NOP")

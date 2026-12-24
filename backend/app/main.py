@@ -21,7 +21,6 @@ from .robot_config import ACTIVE_MODEL, ACTIVE_POSITIONER, AXIS_NAMES, MODELS
 from .welding_config import (
     ACTIVE_POWER_SOURCE,
     LORCH_S8_SCHEDULES,
-    TOUCH_SENSE,
     WEAVE_FILES,
 )
 
@@ -29,7 +28,7 @@ app = FastAPI(
     title="Yaskawa CAD/CAM prototype API",
     version="0.1.0-prototype",
     description=(
-        "PROTOTYPE ONLY. Kinematic parameters are placeholders. "
+        "PROTOTYPE ONLY. Poses are the TOOL 0 TCP in the robot frame, metres. "
         "Never drive real hardware with this output without validation."
     ),
 )
@@ -46,6 +45,8 @@ app.add_middleware(
 #  Schemas
 # --------------------------------------------------------------------------- #
 class TcpPoint(BaseModel):
+    """TOOL 0 TCP in the robot frame: metres, Motoman Rx/Ry/Rz in degrees."""
+
     x: float
     y: float
     z: float
@@ -59,12 +60,15 @@ class IkRequest(BaseModel):
     q_seed_deg: list[float] | None = Field(
         default=None, description="Optional 6-value seed pose in degrees."
     )
+    free_tool_roll: bool = Field(
+        default=False, description="Let the solver choose the rotation about the torch axis."
+    )
 
 
 class WeldSegmentIn(BaseModel):
     start_index: int
     end_index: int
-    weld_speed: float = 10.0
+    weld_speed: float = 5.0  # mm/s
     arc_file: int = 1
 
 
@@ -77,7 +81,7 @@ class PlanRequest(BaseModel):
     seams: list[SeamIn]
     samples_per_seam: int = 5
     approach_height: float = 0.05
-    weld_speed: float = 10.0
+    weld_speed: float = 5.0  # mm/s
     arc_file: int = 1
 
 
@@ -87,8 +91,12 @@ class JbiRequest(BaseModel):
     job_name: str = "WELD_AUTO"
     tool_no: int = 0
     move_speed: float = 10.0
+    station: str = "ST1"
     station_deg: list[float] | None = Field(
-        default=None, description="Optional per-point TURN ST1 angle (deg)."
+        default=None, description="Optional per-point station rotation (deg)."
+    )
+    base_mm: float | None = Field(
+        default=None, description="Rail position in the cell frame (mm); default 000.JBI park."
     )
     joint_angles_deg: list[list[float]] | None = Field(
         default=None,
@@ -106,18 +114,14 @@ def robot_info():
         "name": ACTIVE_MODEL.name,
         "reach_mm": ACTIVE_MODEL.reach_mm,
         "payload_kg": ACTIVE_MODEL.payload_kg,
-        "dof": robot.n,
+        "dof": len(robot.limits_deg),
         "axis_names": AXIS_NAMES,
         "approximate_params": ACTIVE_MODEL.approximate,
-        "joint_limits_deg": [
-            [round(j.qlim[0] * 57.29577951308232, 3),
-             round(j.qlim[1] * 57.29577951308232, 3)]
-            for j in ACTIVE_MODEL.joints
-        ],
+        "joint_limits_deg": ACTIVE_MODEL.limits_deg,
         "pulses_per_degree": ACTIVE_MODEL.pulses_per_degree,
         "warning": (
-            "DH link lengths are approximate; pulse scaling for MA2010 is from the "
-            "DX200 CF dump (RC1G). Validate in MotoSim before controller load."
+            "MA2010 geometry and pulse scaling come from the DX200 dump (RC1G); "
+            "other models are approximate. Validate in MotoSim before controller load."
         ),
     }
 
@@ -180,12 +184,6 @@ def cell_config():
                 }
                 for w in WEAVE_FILES.values()
             ],
-            "touch_sense": {
-                "opcode": TOUCH_SENSE.opcode,
-                "search_speed_cm_min": TOUCH_SENSE.search_speed_cm_min,
-                "station_vj": TOUCH_SENSE.station_vj,
-                "reference_job": TOUCH_SENSE.reference_job,
-            },
         },
         "warning": "Validate pulse jobs in MotoSim before loading the DX200.",
     }
@@ -196,7 +194,9 @@ def calculate_ik(req: IkRequest):
     if not req.points:
         raise HTTPException(400, "No points supplied")
     points = [p.model_dump() for p in req.points]
-    return solve_ik_path(points, q_seed_deg=req.q_seed_deg)
+    return solve_ik_path(
+        points, q_seed_deg=req.q_seed_deg, free_tool_roll=req.free_tool_roll
+    )
 
 
 @app.post("/api/plan-path")
@@ -223,8 +223,8 @@ def plan_path(req: PlanRequest):
 
 @app.post("/api/forward-kinematics")
 def fk(q_deg: list[float]):
-    if len(q_deg) != get_robot().n:
-        raise HTTPException(400, f"Expected {get_robot().n} joint values")
+    if len(q_deg) != len(AXIS_NAMES):
+        raise HTTPException(400, f"Expected {len(AXIS_NAMES)} joint values")
     return forward_kinematics(q_deg)
 
 
@@ -232,8 +232,17 @@ def fk(q_deg: list[float]):
 def generate_job(req: JbiRequest):
     if not req.points:
         raise HTTPException(400, "No points supplied")
+    if req.joint_angles_deg is not None:
+        if ACTIVE_MODEL.pulses_per_degree is None:
+            raise HTTPException(422, f"No pulse scaling for {ACTIVE_MODEL.name}")
+        if len(req.joint_angles_deg) != len(req.points):
+            raise HTTPException(422, "joint_angles_deg must have one row per point")
     cfg = PostprocessorConfig(
-        job_name=req.job_name, tool_no=req.tool_no, move_speed=req.move_speed
+        job_name=req.job_name,
+        tool_no=req.tool_no,
+        move_speed=req.move_speed,
+        station=req.station,
+        base_mm=req.base_mm,
     )
     segments = [
         WeldSegment(
@@ -244,13 +253,16 @@ def generate_job(req: JbiRequest):
         )
         for s in req.weld_segments
     ]
-    return generate_jbi(
-        [p.model_dump() for p in req.points],
-        segments,
-        cfg,
-        station_deg=req.station_deg,
-        joint_angles_deg=req.joint_angles_deg,
-    )
+    try:
+        return generate_jbi(
+            [p.model_dump() for p in req.points],
+            segments,
+            cfg,
+            station_deg=req.station_deg,
+            joint_angles_deg=req.joint_angles_deg,
+        )
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/analyze-cad")
@@ -281,5 +293,5 @@ def root():
     return {
         "service": "Yaskawa CAD/CAM prototype",
         "status": "ok",
-        "disclaimer": "Prototype. Placeholder kinematics. Validate in MotoSim.",
+        "disclaimer": "Prototype. Validate in MotoSim.",
     }
