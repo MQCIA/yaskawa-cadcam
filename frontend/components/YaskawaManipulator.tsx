@@ -9,8 +9,8 @@ const deg = (d: number) => (d * Math.PI) / 180;
  * Procedural stand-in for a Yaskawa AR/MA 6-axis welding arm.
  *
  * The links (base -> S -> L -> U -> R -> B -> T) are NESTED so each joint
- * rotates everything above it, forming a real kinematic chain. Proportions
- * are illustrative only.
+ * rotates everything above it, forming a real kinematic chain with the
+ * controller's joint signs. Proportions are illustrative only.
  *
  * To use real geometry, drop per-link .glb files into /public/models and
  * replace each <mesh> with the <LinkGLB .../> pattern shown at the bottom.
@@ -32,7 +32,7 @@ export default function YaskawaManipulator({ joints }: { joints: Joints }) {
         </mesh>
 
         {/* L axis: shoulder pitch about Z, with a small X offset */}
-        <group position={[0.12, 0.35, 0]} rotation={[0, 0, deg(joints.L)]}>
+        <group position={[0.12, 0.35, 0]} rotation={[0, 0, -deg(joints.L)]}>
           <mesh position={[0, 0.35, 0]} castShadow>
             <boxGeometry args={[0.2, 0.75, 0.2]} />
             <meshStandardMaterial color="#0044c4" />
@@ -46,7 +46,7 @@ export default function YaskawaManipulator({ joints }: { joints: Joints }) {
             </mesh>
 
             {/* R axis: forearm roll about X */}
-            <group position={[0.55, 0, 0]} rotation={[deg(joints.R), 0, 0]}>
+            <group position={[0.55, 0, 0]} rotation={[-deg(joints.R), 0, 0]}>
               <mesh position={[0.12, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
                 <cylinderGeometry args={[0.08, 0.08, 0.3, 24]} />
                 <meshStandardMaterial color="#0033a0" />
@@ -60,7 +60,7 @@ export default function YaskawaManipulator({ joints }: { joints: Joints }) {
                 </mesh>
 
                 {/* T axis: tool flange roll about X + a torch stub */}
-                <group position={[0.08, 0, 0]} rotation={[deg(joints.T), 0, 0]}>
+                <group position={[0.08, 0, 0]} rotation={[-deg(joints.T), 0, 0]}>
                   <mesh position={[0.06, 0, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
                     <cylinderGeometry args={[0.05, 0.05, 0.1, 24]} />
                     <meshStandardMaterial color="#c0c0c0" metalness={0.8} roughness={0.3} />

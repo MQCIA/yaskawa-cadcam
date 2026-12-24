@@ -92,9 +92,8 @@ function TslVendorTrack({
     withBase("/models/tsl600/visual/carriage_link.stl"),
   ]);
 
-  const mm = 0.001;
-  const railLenM = 3.15;
-  const zScale = length / railLenM;
+  // Mesh frame [mm]: Y along the rail, Z up. Offsets centre it and put its feet on the floor.
+  const meshLenM = 3.99;
 
   return (
     <group>
@@ -103,19 +102,15 @@ function TslVendorTrack({
         <meshStandardMaterial color={0x141b23} />
       </mesh>
 
-      <group
-        scale={[mm * zScale, mm, mm]}
-        rotation={[-Math.PI / 2, 0, Math.PI / 2]}
-        position={[0, 0.05, -length / 2]}
-      >
-        <mesh geometry={baseGeo} castShadow receiveShadow>
+      <group rotation={[-Math.PI / 2, 0, Math.PI]} scale={[0.001, (0.001 * length) / meshLenM, 0.001]}>
+        <mesh geometry={baseGeo} position={[808, 1009, 243]} castShadow receiveShadow>
           <meshStandardMaterial color={0xb8c0c9} metalness={0.55} roughness={0.4} />
         </mesh>
       </group>
 
-      <group position={[0, 0.05, carriage]}>
-        <group scale={[mm, mm, mm]} rotation={[-Math.PI / 2, 0, Math.PI / 2]}>
-          <mesh geometry={carriageGeo} castShadow receiveShadow>
+      <group position={[0, 0, carriage]}>
+        <group rotation={[-Math.PI / 2, 0, Math.PI]} scale={0.001}>
+          <mesh geometry={carriageGeo} position={[808, -566, 243]} castShadow receiveShadow>
             <meshStandardMaterial color={color} metalness={0.35} roughness={0.55} />
           </mesh>
         </group>

@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Line } from "@react-three/drei";
 import * as THREE from "three";
-import { sampleProgram, type Vec3, type WeldProgram } from "@/lib/weldProgram";
+import { sampleProgram, weldFraction, type Vec3, type WeldProgram } from "@/lib/weldProgram";
 
 const dist = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
@@ -33,11 +33,11 @@ function Arc({ pos }: { pos: Vec3 }) {
   return (
     <group position={pos}>
       <mesh ref={core}>
-        <sphereGeometry args={[0.045, 16, 16]} />
+        <sphereGeometry args={[0.012, 16, 16]} />
         <meshStandardMaterial color="#ffffff" emissive="#ffb84d" emissiveIntensity={3} />
       </mesh>
       <mesh>
-        <sphereGeometry args={[0.09, 16, 16]} />
+        <sphereGeometry args={[0.028, 16, 16]} />
         <meshStandardMaterial
           color="#ff8a00"
           emissive="#ff6a00"
@@ -59,9 +59,11 @@ function Arc({ pos }: { pos: Vec3 }) {
 export default function WeldScene({
   program,
   simT,
+  arcOn,
 }: {
   program: WeldProgram;
   simT: number;
+  arcOn: boolean;
 }) {
   const s = sampleProgram(program, simT);
   const approach = program.waypoints[0].pos;
@@ -69,12 +71,8 @@ export default function WeldScene({
   const seamStart = program.seam[0];
   const seamEnd = program.seam[program.seam.length - 1];
 
-  // Weld-phase progress fraction (excludes the approach/retract air moves).
-  const approachDur = program.segDurations[0] ?? 0;
-  const retractDur = program.segDurations[program.segDurations.length - 1] ?? 0;
-  const weldDur = Math.max(1e-6, program.cycleSec - approachDur - retractDur);
-  const f = Math.max(0, Math.min(1, (s.elapsedSec - approachDur) / weldDur));
-  const bead = beadPoints(program.seam, f);
+  const f = weldFraction(program, s.elapsedSec);
+  const bead = f > 0 ? beadPoints(program.seam, f) : [];
 
   return (
     <group>
@@ -116,7 +114,7 @@ export default function WeldScene({
       {/* Growing weld bead over the welded portion of the seam */}
       {bead.map((p, i) => (
         <mesh key={i} position={p}>
-          <sphereGeometry args={[0.014, 10, 10]} />
+          <sphereGeometry args={[0.009, 10, 10]} />
           <meshStandardMaterial
             color="#ffb066"
             emissive="#ff6a00"
@@ -146,17 +144,15 @@ export default function WeldScene({
       />
 
       {/* Torch-orientation frames along the seam */}
-      {program.torchFrames.map((frm, i) => {
-        const tip: Vec3 = [
-          frm.pos[0] - frm.dir[0] * 0.13,
-          frm.pos[1] - frm.dir[1] * 0.13,
-          frm.pos[2] - frm.dir[2] * 0.13,
-        ];
-        return <Line key={i} points={[frm.pos, tip]} color="#ffd400" lineWidth={1.5} />;
-      })}
+      {program.waypoints
+        .filter((w) => w.kind === "weld")
+        .map((w) => {
+          const back = w.pos.map((v, k) => v - w.dir[k] * 0.13) as Vec3;
+          return <Line key={w.id} points={[w.pos, back]} color="#ffd400" lineWidth={1.5} />;
+        })}
 
       {/* Animated arc at the torch tip (only while the arc is on) */}
-      {s.arcOn && <Arc pos={s.pos} />}
+      {arcOn && <Arc pos={s.pos} />}
     </group>
   );
 }

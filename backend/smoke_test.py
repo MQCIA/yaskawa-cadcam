@@ -18,7 +18,7 @@ def test_config():
     print(f"Power source: {ACTIVE_POWER_SOURCE.name}, "
           f"schedules={sorted(LORCH_S8_SCHEDULES)}")
     print(f"Pulse/deg S..T: {[round(p, 2) for p in CELL_PULSE.robot_pulses_per_degree]}")
-    print(f"Station pulse/deg: {CELL_PULSE.station_pulses_per_degree:.4f}")
+    print(f"Rail pulse/mm: {CELL_PULSE.base_pulses_per_mm:.3f}")
     assert ACTIVE_MODEL.name == "MA2010"
     assert ACTIVE_POSITIONER.name == "TURN-ST1"
     assert "MOTOWELD" in ACTIVE_POWER_SOURCE.name.upper()
@@ -26,7 +26,7 @@ def test_config():
 
 def test_fk_ik_roundtrip():
     robot = get_robot()
-    print(f"Robot DOF: {robot.n}")
+    print(f"Robot: {robot.name}")
     q = [10, -20, 15, 5, 30, 0]
     pose = forward_kinematics(q)
     print("FK pose:", {k: round(v, 4) for k, v in pose.items()})
@@ -51,13 +51,9 @@ def test_jbi():
         {"x": 1.0, "y": 0.2, "z": 0.5, "rx": 180, "ry": 0, "rz": 0},
     ]
     segs = [WeldSegment(start_index=1, end_index=2, weld_speed=8.0, arc_file=3)]
-    # Prefer real IK; if unreachable (placeholder DH), still exercise PULSE path.
-    ik = solve_ik_path(pts)
-    if ik["all_reachable"]:
-        joints = ik["joint_angles_deg"]
-    else:
-        joints = [[10.0, -20.0, 15.0, 5.0, 30.0, 0.0] for _ in pts]
-        print("IK unreachable for demo pts — using synthetic joints for PULSE demo")
+    ik = solve_ik_path(pts, free_tool_roll=True)
+    assert ik["all_reachable"]
+    joints = ik["joint_angles_deg"]
     jbi = generate_jbi(
         pts,
         segs,
@@ -72,13 +68,13 @@ def test_jbi():
     assert "ARCON" in jbi and "ARCOF" in jbi
     assert "RB1,BS1" in jbi and "ST1" in jbi
     assert "+MOVJ EC" in jbi
-    assert "Motoweld" in jbi
+    assert "'ARGF" in jbi
     assert "BC00000=878036" in jbi
     assert "///POSTYPE PULSE" in jbi
     assert "///RECTAN" not in jbi
     pulses = deg_to_joint_pulses(joints[0])
     assert f"C00000={','.join(str(p) for p in pulses)}" in jbi
-    assert "EC00001=45886,0" in jbi
+    assert "EC00001=87040,0" in jbi
     assert jbi.strip().endswith("END")
 
 

@@ -17,16 +17,17 @@ This skill + dump catalog cover the **CF text dump**. A complete “production c
 
 ### Geometry & frames
 
-- [ ] Certified DH / MotoSim robot definition (replace placeholder DH)
+- [x] MA2010 geometry from `RC1G`, checked against `RBCALIB` (MotoSim comparison still open)
 - [ ] Measured cell layout: rail origin, station axes, fixture frames (mm)
 - [ ] USER frames used in production (`UF#` list + teach jobs → document numbers)
-- [ ] RECT-X **pulses/mm** (ballscrew lead / RC2 calibration) — park pulse alone is not enough
+- [x] RECT-X 159.278 pulses/mm (`RC2G[980]`)
+- [ ] ST1/ST2 axis position, height and rotation sign (no `RBCALIB` block)
 - [ ] Station mechanical zero vs INFORM zero (ABSO + teach)
 
 ### Calibration & validation
 
 - [ ] Pendant screenshots / CSV of known poses: deg + pulse + Cartesian side-by-side
-- [ ] Scripted compare: `jobs/*.JBI` C# → deg → FK vs expected TCP
+- [x] Scripted compare of FK with `RBCALIB` station origins (`backend/tests/test_mechanics.py`)
 - [ ] MotoSim EG-VRC project matching this cell (collision models)
 - [ ] Golden `.JBI` round-trip test (export → import on controller dry-run)
 
@@ -69,5 +70,4 @@ This skill + dump catalog cover the **CF text dump**. A complete “production c
 
 1. Say which checklist item is missing.
 2. Prefer reading dump files over inventing numbers.
-3. Do not invent pulses/mm or DH “certification.”
-4. Ship RECTAN review + documented EC/BC park rather than fake PULSE C# if IK/DH is untrusted.
+3. Refuse the export when a point is unreachable; never fall back to another format silently.

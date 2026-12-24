@@ -7,6 +7,7 @@ __pycache__/
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+frontend/tsconfig.tsbuildinfo
 
 # Build/output artifacts
 backend/out/

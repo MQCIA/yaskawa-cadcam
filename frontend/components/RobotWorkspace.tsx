@@ -16,6 +16,14 @@ import {
   POSITIONER_MODELS,
   type PositionerModel,
 } from "@/lib/models";
+import {
+  nearestStation,
+  partPivot as stationPivot,
+  partRotation,
+  RAIL_LENGTH_M,
+  ROBOT_BASE_Y,
+  STATIONS,
+} from "@/lib/cell";
 import type { WeldProgram } from "@/lib/weldProgram";
 
 export type SeamSegment = {
@@ -25,34 +33,10 @@ export type SeamSegment = {
 
 export type StationState = { tilt: number; rotate: number };
 
-// Height of the rail carriage top the robot base mounts on.
+// Height of the rail carriage top the robot pedestal stands on.
 const CARRIAGE_TOP_Y = 0.26;
-// Height of the positioner rotation axis (matches H1000dPositioner.axisHeight).
-const AXLE_Y = 0.95;
 // X position of the trailing power-source dolly on the carriage (matches RobotTrack).
 const DOLLY_X = -0.62;
-// The two work-station positioner positions (robot faces +X, rail runs along Z).
-const STATION_POS: [number, number, number][] = [
-  [1.6, 0, -1.2],
-  [1.6, 0, 1.2],
-];
-
-const deg2rad = (d: number) => (d * Math.PI) / 180;
-
-// Index of the station a part is mounted on, from its world mount point.
-function mountStationIndex(mount: [number, number, number]): number {
-  let best = 0;
-  let bestD = Infinity;
-  STATION_POS.forEach((p, i) => {
-    const d = Math.hypot(p[0] - mount[0], p[2] - mount[2]);
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
-  });
-  return best;
-}
-
 function Seam({ seg }: { seg: SeamSegment }) {
   const [x0, y0, z0] = seg.start;
   const [x1, y1, z1] = seg.end;
@@ -108,50 +92,36 @@ function StationLabel({
 function SelectedRobot({
   modelId,
   joints,
-  base,
-  program,
-  simT,
-  manualJog,
-  partPivot,
-  partRotZ,
+  arcOn,
 }: {
   modelId: string;
   joints: Joints;
-  base: [number, number, number];
-  program: WeldProgram | null;
-  simT: number;
-  manualJog: boolean;
-  partPivot?: [number, number, number];
-  partRotZ?: number;
+  arcOn: boolean;
 }) {
   const model = ROBOT_MODELS.find((m) => m.id === modelId) ?? ROBOT_MODELS[0];
-  if (model.kind === "urdf" && model.url) {
-    // Real Yaskawa model with a torch: IK-driven along the weld path, or driven
-    // by the manual jog sliders when there is no program / manual jog is on.
-    return (
-      <WeldUrdfRobot
-        url={model.url}
-        color={model.color}
-        program={program}
-        simT={simT}
-        base={base}
-        joints={joints}
-        manual={manualJog}
-        partPivot={partPivot}
-        partRotZ={partRotZ}
-      />
-    );
-  }
-  return <YaskawaManipulator joints={joints} />;
+  // Robot X runs along the rail (scene Z), robot Y towards the stations (scene X).
+  return (
+    <group rotation={[0, -Math.PI / 2, 0]}>
+      {model.kind === "urdf" ? (
+        <group rotation={[-Math.PI / 2, 0, 0]}>
+          <WeldUrdfRobot model={model} joints={joints} arcOn={arcOn} />
+        </group>
+      ) : (
+        <YaskawaManipulator joints={joints} />
+      )}
+    </group>
+  );
 }
 
 function SelectedPositioner({
   positioner,
   position,
+  span,
   tilt,
   rotate,
 }: {
   positioner: PositionerModel;
+  span: number;
   position: [number, number, number];
   tilt: number;
   rotate: number;
@@ -163,7 +133,7 @@ function SelectedPositioner({
   if (positioner.kind === "procedural") {
     return (
       <group position={position} rotation={yaw}>
-        <H1000dPositioner rotateDeg={rotate} color={positioner.color} />
+        <H1000dPositioner span={span} rotateDeg={rotate} color={positioner.color} />
       </group>
     );
   }
@@ -193,7 +163,7 @@ export default function RobotWorkspace({
   ],
   program = null,
   simT = 0,
-  manualJog = false,
+  arcOn = false,
 }: {
   modelId: string;
   joints: Joints;
@@ -203,23 +173,16 @@ export default function RobotWorkspace({
   stations?: StationState[];
   program?: WeldProgram | null;
   simT?: number;
-  manualJog?: boolean;
+  arcOn?: boolean;
 }) {
   const positioner = positionerId
     ? POSITIONER_MODELS.find((p) => p.id === positionerId)
     : undefined;
 
   // The workpiece is clamped to the positioner table, so it rotates with it.
-  // Compute the pivot (axle) and rotation for the mounting station.
-  const partStation = program ? mountStationIndex(program.mount) : 0;
-  const partPivot: [number, number, number] = [
-    STATION_POS[partStation][0],
-    AXLE_Y,
-    STATION_POS[partStation][2],
-  ];
-  // Table turns about the axle (world Z after the positioner's 90° yaw); a
-  // positive positioner "rotate" maps to a negative rotation about world Z.
-  const partRotZ = -deg2rad(stations[partStation]?.rotate ?? 0);
+  const partStation = program ? nearestStation(program.mount) : 0;
+  const partPivot = stationPivot(partStation);
+  const partRotZ = partRotation(stations[partStation]?.rotate ?? 0);
 
   // Fill the flex parent explicitly — without absolute inset-0 the R3F canvas
   // can intermittently collapse to 0×0 height in the Verbotics-style layout.
@@ -238,7 +201,7 @@ export default function RobotWorkspace({
     <div className="absolute inset-0 h-full w-full touch-none overscroll-none">
     <Canvas
       className="touch-none"
-      camera={{ position: [4.5, 3, 4.5], fov: 45 }}
+      camera={{ position: [4.4, 2.7, 5.0], fov: 45 }}
       gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
       dpr={dpr}
       style={{
@@ -258,39 +221,37 @@ export default function RobotWorkspace({
 
       {/* Dedicated Yaskawa travel rail with the robot mounted on the carriage */}
       <Suspense fallback={null}>
-        <RobotTrack length={4.6} carriage={railTravel} />
+        <RobotTrack length={RAIL_LENGTH_M} carriage={railTravel} />
       </Suspense>
-      <group position={[0, CARRIAGE_TOP_Y, railTravel]}>
+      <mesh position={[0, (CARRIAGE_TOP_Y + ROBOT_BASE_Y) / 2, railTravel]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.22, 0.26, ROBOT_BASE_Y - CARRIAGE_TOP_Y, 32]} />
+        <meshStandardMaterial color={0x2b3542} metalness={0.3} roughness={0.6} />
+      </mesh>
+      <group position={[0, ROBOT_BASE_Y, railTravel]}>
         <Suspense key={`robot-${modelId}`} fallback={<Loading />}>
-          <SelectedRobot
-            modelId={modelId}
-            joints={joints}
-            base={[0, CARRIAGE_TOP_Y, railTravel]}
-            program={program}
-            simT={simT}
-            manualJog={manualJog}
-            partPivot={partPivot}
-            partRotZ={partRotZ}
-          />
+          <SelectedRobot modelId={modelId} joints={joints} arcOn={arcOn} />
         </Suspense>
-        {/* Lorch S8 power source on the trailing dolly — rides with the robot */}
-        <WeldPowerSource position={[DOLLY_X, 0, 0]} />
+      </group>
+      {/* Power source on the trailing dolly — rides with the robot */}
+      <group position={[DOLLY_X, CARRIAGE_TOP_Y, railTravel]}>
+        <WeldPowerSource position={[0, 0, 0]} />
       </group>
 
       {/* Two work stations, each with its own positioner */}
       {positioner &&
-        STATION_POS.map((pos, i) => (
+        STATIONS.map(({ id, pos, pedestalSpan }, i) => (
           <group key={`station-${i}`}>
             <Suspense key={`pos-${positioner.id}-${i}`} fallback={null}>
               <SelectedPositioner
                 positioner={positioner}
                 position={pos}
+                span={pedestalSpan}
                 tilt={stations[i]?.tilt ?? 0}
                 rotate={stations[i]?.rotate ?? 0}
               />
             </Suspense>
             <StationLabel
-              text={`Stół ${i + 1}`}
+              text={id}
               position={[pos[0], 1.7, pos[2]]}
             />
           </group>
@@ -302,7 +263,7 @@ export default function RobotWorkspace({
         <group position={partPivot}>
           <group rotation={[0, 0, partRotZ]}>
             <group position={[-partPivot[0], -partPivot[1], -partPivot[2]]}>
-              <WeldScene program={program} simT={simT} />
+              <WeldScene program={program} simT={simT} arcOn={arcOn} />
             </group>
           </group>
         </group>
@@ -312,7 +273,7 @@ export default function RobotWorkspace({
         <Seam key={i} seg={s} />
       ))}
 
-      <OrbitControls makeDefault enableDamping target={[1, 0.7, 0]} />
+      <OrbitControls makeDefault enableDamping target={[0.8, 0.9, 2.1]} />
     </Canvas>
     </div>
   );

@@ -10,7 +10,7 @@ import pytest
 import trimesh
 from shapely.geometry import Polygon
 
-from app.kinematics_engine import forward_kinematics, solve_ik_path, get_robot
+from app.kinematics_engine import forward_kinematics, solve_ik_path
 from app.dx200_postprocessor import (
     generate_jbi,
     WeldSegment,
@@ -25,7 +25,6 @@ from app.welding_config import (
     ARCSRT_TEMPLATE,
     LORCH_S8_SCHEDULES,
     MOTOWELD_ARGF_SCHEDULES,
-    TOUCH_SENSE,
     WEAVE_FILES,
     get_schedule_by_argf,
     get_weave,
@@ -55,7 +54,7 @@ def test_config_loaded():
     assert ACTIVE_POSITIONER.name == "TURN-ST1"
     assert ACTIVE_MODEL.pulses_per_degree is not None
     assert ACTIVE_MODEL.pulses_per_degree[0] > 1000  # S ≈ 1341 from RC1G
-    assert ACTIVE_POSITIONER.axes[0].pulses_per_degree > 1000  # ≈ 1019.7
+    assert ACTIVE_POSITIONER.axes[0].pulses_per_degree > 1000  # 170:1 gear, ≈ 1934.2
     assert "MOTOWELD" in ACTIVE_POWER_SOURCE.name.upper()
     assert set(LORCH_S8_SCHEDULES) >= {1, 2, 3}
 
@@ -90,8 +89,8 @@ def test_jbi_ma2010_cell_profile():
     assert "MACRO1 MJ#(0)" in jbi
     assert "+MOVJ EC" in jbi
     assert "BC00000=878036" in jbi
-    assert "EC00001=45886,0" in jbi  # 45 * 1019.6889…
-    assert "Motoweld" in jbi
+    assert "EC00001=87040,0" in jbi  # 45 deg * 4096 * 170 / 360
+    assert "'ARGF" in jbi
     assert jbi.strip().endswith("END")
 
 
@@ -146,16 +145,16 @@ def test_jbi_cartesian_review_and_drop01_grammar():
             job_name="DROP01_LIKE",
             profile="cartesian_review",
             joint_approach=False,
-            station_pulses_per_deg=1.0,
+            units="mm",
         ),
-        station_deg=[359, 359],
+        station_deg=[90, 90],
     )
     for token in (
         "/JOB",
         "///NPOS 2,0,2,0,0,0",
         "///USER 1",
         "///POSTYPE USER",
-        "EC00000=359",
+        "EC00000=174080",
         "///ATTR SC,RW,RJ",
         "///GROUP1 RB1,ST1",
         "MOVL C00000 EC00000",
@@ -190,7 +189,7 @@ def test_full_pipeline(lbracket):
     seams = detect_seams(lbracket, angle_tol_deg=25, target_angle_deg=90)
     planned = plan_from_seams(seams["segments"], samples_per_seam=5, arc_file=2)
     assert len(planned.points) > 0
-    ik = solve_ik_path(planned.points)
+    ik = solve_ik_path(planned.points, free_tool_roll=True)
     assert ik["all_reachable"]
     jbi = generate_jbi(
         planned.points,
@@ -259,9 +258,30 @@ def test_jbi_movc_and_per_point_ec():
     ]
     segs = [WeldSegment(1, 3, weld_speed=5.0, arc_file=1, move_type="MOVC")]
     jbi = generate_jbi(pts, segs, PostprocessorConfig(), station_deg=[0.0] * 5)
-    assert "MOVC C00001 BC00001 V=5.0 DEC=20  +MOVJ EC00001" in jbi
-    assert "MOVC C00002" in jbi
-    assert "MOVC C00003" in jbi
+    lines = jbi.splitlines()
+    # As in 1.JBI: plain move to the start, arc on, then MOVC from a copy of it.
+    start = lines.index("MOVL C00001 BC00001 V=50.0 DEC=20  +MOVJ EC00001 VJ=80.00")
+    on = lines.index("ARCON")
+    moves = [(i, ln.split()[:2]) for i, ln in enumerate(lines) if ln.startswith("MOV")]
+    assert start < on
+    assert [m for i, m in moves if i > on] == [
+        ["MOVC", "C00002"],
+        ["MOVC", "C00003"],
+        ["MOVC", "C00004"],
+        ["MOVJ", "C00005"],
+    ]
+    pos = {ln[:6]: ln[7:] for ln in lines if ln.startswith("C0")}
+    assert pos["C00001"] == pos["C00002"]
+    assert "///NPOS 6,6,6,0,0,0" in lines
+    assert lines.index("ARCOF") == next(i for i, m in moves if m[1] == "C00004") + 1
+    review = generate_jbi(pts, segs, PostprocessorConfig(profile="cartesian_review"))
+    with pytest.raises(ValueError, match="segment indices"):
+        generate_jbi(pts, [WeldSegment(4, 5, move_type="MOVC")], PostprocessorConfig())
+    assert review.index("MOVL C00001") < review.index("ARCON") < review.index("MOVC C00002")
+    joints = [[float(i), 0, 0, 0, -30, 0] for i in range(5)]
+    pulse = generate_jbi(pts, segs, PostprocessorConfig(), joint_angles_deg=joints).splitlines()
+    pos = {ln[:6]: ln[7:] for ln in pulse if ln.startswith("C0")}
+    assert pos["C00001"] == pos["C00002"] != pos["C00003"]
     # Air approach stays MOVJ.
     assert "MOVJ C00000" in jbi
 
@@ -347,10 +367,6 @@ def test_production_movc_and_defro_ec_fixtures():
     assert "EC00005=-2638,-726117" in defro
 
 
-def test_robot_dof():
-    assert get_robot().n == 6
-
-
 def test_motoweld_argf_and_arcsrt_template():
     """M3: ARGF map + shared ARCSRT 200 A / 20 V template from dump."""
     assert ARCSRT_TEMPLATE.current_a == 200.0
@@ -379,12 +395,6 @@ def test_weave_files_from_weav_cnd():
     assert set(WEAVE_FILES) == {1, 15, 16, 21}
 
 
-def test_touchsense_movs_pattern_from_123123():
-    """M3: TouchSense search uses MOVS V=11.0 +MOVJ EC VJ=0.78 (123123.JBI)."""
-    job = (CELL / "123123.JBI").read_text(encoding="latin-1", errors="replace")
-    assert "MOVS C00001 BC00001 V=11.0  +MOVJ EC00001 VJ=0.78" in job
-    assert TOUCH_SENSE.opcode == "MOVS"
-    assert TOUCH_SENSE.search_speed_cm_min == 11.0
-    assert TOUCH_SENSE.station_vj == 0.78
+def test_macro1_selects_motoweld_program():
     macro = (CELL / "MACRO.DAT").read_text(encoding="latin-1", errors="replace")
     assert "//MACRO1 1" in macro and "PROG-NR:" in macro

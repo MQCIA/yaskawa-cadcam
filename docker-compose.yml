@@ -4,8 +4,8 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Select the active Yaskawa AR model.
-      ROBOT_MODEL: AR1440
+      # Production cell robot (see backend/app/robot_config.py).
+      ROBOT_MODEL: MA2010
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"]
       interval: 30s

@@ -1,20 +1,20 @@
 """
-Pulse ↔ degree / mm conversion mined from the production DX200 CF dump
-(`reference/robot-cell-dx200`, 2026-09-15).
+Pulse <-> degree / mm conversion for the production DX200 cell, read from the CF dump.
 
-Sources
+Sources (all cross-checked in ``tests/test_mechanics.py``)
 -------
-* Robot softlimits: ``RC.PRM`` / ``RC1G`` indices 924–937 (pulse ±limits)
-  paired with MA2010 URDF joint limits (``frontend/public/models/ma2010``).
-* Station TURN: ``RBCALIB.DAT`` SPULSE steps (E Δ≈91771 over ~90°) and
-  ``RC3G``/``RC4G`` (S1/S2 TURN-1). Production jobs write ``EC#=p,0``.
-* Base RECT-X: park pulse from ``jobs/000.JBI`` / ``RBCALIB`` MBSC; stroke
-  softlimit hint ``RC1G[8]=1082000``. mm→pulse not certified (no lead in dump).
-* Encoder resolution: ``SV.PRM`` / ``SV1G[24..29]=4096``.
+* Robot: ``RC.PRM`` / ``RC1G[924..937]`` softlimits paired with MA2010 joint limits.
+  Check: ``RC1G[956..961]`` (max pulse/s) / pulses-per-degree gives round
+  axis speeds 197/190/210/410/410/610 deg/s.
+* Rail RECT-X: ``RC2G[980]=25716`` = 25.716 mm per motor revolution.
+* Stations: gear ratio ``RCnG[980..981] / RCnG[972..973]`` = 170 (TURN-1),
+  119 and 153 (TURN-2, axis 1 and 2).
+* Encoder: ``SV1G`` = 4096 pulses per motor revolution.
 
-Validate in MotoSim before any controller load. Absolute-encoder ABSO offsets
-are NOT applied here — Motoman INFORM PULSE is relative to the mechanical
-origin used by the pendant.
+``RBCALIB.DAT`` confirms rail, ST3 and ST4 geometrically: FK of the taught
+calibration poses reproduces the ratios and the station origins (``SRANG``).
+ST1/ST2 have no calibration block, so their ratio rests on the parameter alone
+and the sign of their rotation is unverified.
 """
 
 from __future__ import annotations
@@ -50,15 +50,24 @@ def _ppd_from_softlimits() -> list[float]:
 # Derived: ≈ [1341.38, 1907.68, 1592.89, 1022.87, 980.24, 454.76]
 MA2010_PULSES_PER_DEGREE: list[float] = _ppd_from_softlimits()
 
-# RBCALIB SSTC1→SSTC2: E2 0 → −91771 (≈ −90° on TURN axis)
-STATION_PULSES_PER_DEGREE: float = 91771.0 / 90.0  # ≈ 1019.6889
+ENCODER_RESOLUTION: int = 4096  # SV1G, pulses per motor revolution
 
-# Production park / teach defaults
+# RCnG[980..981] / RCnG[972..973]: motor turns per station-axis turn.
+STATION_GEAR_RATIOS: dict[str, tuple[float, ...]] = {
+    "ST1": (170.0,),
+    "ST2": (170.0,),
+    "ST3": (119.0, 153.0),
+    "ST4": (119.0, 153.0),
+}
+STATION_PULSES_PER_DEGREE: dict[str, tuple[float, ...]] = {
+    name: tuple(ENCODER_RESOLUTION * r / 360.0 for r in ratios)
+    for name, ratios in STATION_GEAR_RATIOS.items()
+}
+
+BASE_MM_PER_MOTOR_REV: float = 25.716  # RC2G[980]
+BASE_PULSES_PER_MM: float = ENCODER_RESOLUTION / BASE_MM_PER_MOTOR_REV  # ~159.278
+
 BASE_PARK_PULSE: int = 878036  # jobs/000.JBI BC#
-BASE_SOFTLIMIT_PULSE: int = 1_082_000  # RC1G[8] travel hint
-STATION_IDLE_PULSE: int = -1746  # jobs/000.JBI EC# first component at weld
-
-ENCODER_RESOLUTION: int = 4096  # SV1G
 
 
 @dataclass(frozen=True)
@@ -66,9 +75,8 @@ class PulseConfig:
     """Cell pulse scaling used by the postprocessor."""
 
     robot_pulses_per_degree: tuple[float, ...] = tuple(MA2010_PULSES_PER_DEGREE)
-    station_pulses_per_degree: float = STATION_PULSES_PER_DEGREE
+    base_pulses_per_mm: float = BASE_PULSES_PER_MM
     base_park_pulse: int = BASE_PARK_PULSE
-    station_idle_pulse: int = STATION_IDLE_PULSE
     encoder_resolution: int = ENCODER_RESOLUTION
 
 
@@ -96,25 +104,32 @@ def joint_pulses_to_deg(
     return [p / s for p, s in zip(pulses, ppd)]
 
 
+def check_softlimits(pulses: list[int]) -> None:
+    """Raise if any C# pulse lies outside the controller's RC1G softlimits."""
+    for axis, p, lo, hi in zip("SLURBT", pulses, RC1G_SOFTLIMIT_NEG, RC1G_SOFTLIMIT_POS):
+        if not lo <= p <= hi:
+            raise ValueError(f"{axis} axis pulse {p} outside softlimits [{lo}, {hi}]")
+
+
 def station_deg_to_ec(
-    deg: float,
+    rotate_deg: float,
     *,
-    pulses_per_degree: float | None = None,
-    second_axis: int = 0,
+    station: str = "ST1",
+    tilt_deg: float = 0.0,
 ) -> tuple[int, int]:
-    """TURN ST1: production jobs use ``EC#=pulse,0`` (TURN-1)."""
-    ppd = pulses_per_degree if pulses_per_degree is not None else CELL_PULSE.station_pulses_per_degree
-    return int(round(deg * ppd)), int(second_axis)
+    """Station angle -> EC# pair. TURN-1 is ``(rotate, 0)``, TURN-2 ``(tilt, rotate)``."""
+    if station not in STATION_PULSES_PER_DEGREE:
+        raise ValueError(f"Unknown station {station!r}")
+    ppd = STATION_PULSES_PER_DEGREE[station]
+    if len(ppd) == 1:
+        if tilt_deg:
+            raise ValueError(f"{station} has a single axis and cannot tilt")
+        return int(round(rotate_deg * ppd[0])), 0
+    return int(round(tilt_deg * ppd[0])), int(round(rotate_deg * ppd[1]))
 
 
-def base_mm_to_bc(
-    mm: float | None = None,
-    *,
-    park_pulse: int | None = None,
-    pulses_per_mm: float | None = None,
-) -> int:
-    """RECT-X BC#. Without certified pulses/mm, return park pulse (matches 000.JBI)."""
-    park = park_pulse if park_pulse is not None else CELL_PULSE.base_park_pulse
-    if mm is None or pulses_per_mm is None:
-        return park
-    return int(round(park + mm * pulses_per_mm))
+def base_mm_to_bc(mm: float | None = None) -> int:
+    """Rail position in the cell frame [mm] -> BC#. ``None`` keeps the 000.JBI park pulse."""
+    if mm is None:
+        return BASE_PARK_PULSE
+    return int(round(mm * BASE_PULSES_PER_MM))

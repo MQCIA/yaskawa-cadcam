@@ -17,7 +17,7 @@
 | Welder brand | `WELDER.DAT` |
 | Real INFORM grammar | `jobs/000.JBI` |
 | Pulse↔deg robot | `params/RC.PRM` → `RC1G` softlimits + `pulse_config.py` |
-| Station pulse step | `RBCALIB.DAT` SPULSE + `params/RC.PRM` RC3G–RC6G |
+| Station pulse step | `params/RC.PRM` RC3G–RC6G `[980..981]` gear ratios; `RBCALIB.DAT` as a check |
 | Encoder resolution | `params/SV.PRM` → `SV1G` (4096) |
 | Angle/gear tables | `params/SC.PRM` → `S1CxG` |
 | Arc start/end conditions | `cnd/ARCSRT.CND`, `cnd/ARCEND.CND` |
@@ -70,7 +70,7 @@ MACRO1 MJ#(0) ARGFn
 | `WELDER.DAT` | 2.1 KB | 8× Motoweld-E 350A class blocks | Power-source label; not ASF maps |
 | `WELDUDEF.DAT` | 15 KB | 64 `USER-n` weld tables (wire/A/V curves) | Map UI conditions ↔ controller tables |
 | `WEAV.CND` | 27 KB | 255 weave definitions | Default `WEV#(21)` used in jobs |
-| `RBCALIB.DAT` | 1.6 KB | Robot+base+station calib pulses + `SRANG` | Station Δpulse (~91771/90°) |
+| `RBCALIB.DAT` | 1.6 KB | Robot+base+station calib pulses + `SRANG` | Taught arcs on ST3/ST4: checks FK, rail and station scaling |
 | `HOME2.DAT` | 0.8 KB | Home group mask (mostly zeros) | Low priority |
 | `VAR.DAT` | 6.6 KB | B/I/D/R/S variable pools | Job `SET` / logic vars |
 | `ARCSUP.DAT` | 1.3 KB | Arc support params (8 blocks) | Arc application support |
@@ -156,7 +156,7 @@ Almost all weld jobs: `///POSTYPE PULSE`, groups `RB1,BS1` + `ST1`.
 
 | File | Sections (examples) | Agent use |
 |------|---------------------|-----------|
-| **`RC.PRM`** | `RC1G`… robot/base/station control + **softlimits** | **Pulse softlimits** (RC1G[924..937]); RC2=RECT-X; RC3–4 TURN-1; RC5–6 TURN-2 |
+| **`RC.PRM`** | `RC1G`… robot/base/station control + **softlimits** | **Pulse softlimits** (RC1G[924..937]), link lengths (RC1G[1,3,5,8,12], µm); RC2=RECT-X; RC3–4 TURN-1; RC5–6 TURN-2; drive ratios at [980..981] |
 | **`SC.PRM`** | `S1C1G`…`S1C32G`, `S2C`/`S3C`/`S4C` | Gear/angle conversion tables; S3C softlimit-like rows |
 | **`SV.PRM`** | `SV1G`… | Servo; **encoder 4096** at SV1G[24..29] |
 | `ALL.PRM` | 337 `///` sections | Megablob; prefer split files |
@@ -180,7 +180,7 @@ Mined pulse scaling lives in `backend/app/pulse_config.py` (do not re-derive bli
 | Every file opened / header-parsed | **Yes** (this catalog + `_dump_scan.json`) |
 | Every `.JBI` INST line interpreted | No — flags + counts; open job when needed |
 | Every ARCSRT/ARCEND row decoded | No — 1000× templates identical; see [CELL_WELD_MAP.md](CELL_WELD_MAP.md) |
-| Motoweld ARGF / WEV# / MOVS map | Yes — [CELL_WELD_MAP.md](CELL_WELD_MAP.md) + `welding_config.py` |
+| Motoweld ARGF / WEV# map | Yes — [CELL_WELD_MAP.md](CELL_WELD_MAP.md) + `welding_config.py` |
 | Every PRM integer | No — sections + known RC1G/SV1G/RBCALIB mining |
 | `CMOS.BIN` full | **No** (binary image) |
 

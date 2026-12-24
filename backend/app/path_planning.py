@@ -3,8 +3,8 @@ Turn detected weld seams into an ordered TCP path for the robot.
 
 This is a deliberately simple planner: for every seam segment it emits an
 approach point, sampled points along the seam (arc on), and a retract point
-(arc off). Torch orientation is a fixed placeholder pointing down into the
-joint.
+(arc off). The torch points straight down (tool Z = -Z); points are in the robot
+frame, metres. Roll about the torch axis is left to ``solve_ik_path``.
 
 ``type="arc"`` seams (from ``cad_analysis.group_constant_radius_arcs``) emit
 ≥3 weld samples tagged ``move_type="MOVC"`` so the postprocessor can match
@@ -60,7 +60,7 @@ def plan_from_seams(
     samples_per_seam: int = 5,
     approach_height: float = 0.05,  # m above the seam start/end
     torch_rpy_deg: tuple[float, float, float] = (180.0, 0.0, 0.0),
-    weld_speed: float = 10.0,
+    weld_speed: float = 5.0,  # mm/s
     arc_file: int = 1,
 ) -> PlannedPath:
     """Build a weld path from seam segments (each with 'start'/'end' 3D lists).
