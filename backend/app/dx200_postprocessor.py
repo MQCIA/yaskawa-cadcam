@@ -234,6 +234,11 @@ def generate_jbi(
         cfg.use_station_axis = True
         station_deg = [0.0] * len(cartesian_points)
 
+    if any(
+        not 0 <= s.start_index <= s.end_index < len(cartesian_points)
+        for s in weld_segments
+    ):
+        raise ValueError("weld segment indices must lie within the points")
     source, points, weld_segments = _repeat_arc_starts(cartesian_points, weld_segments)
     if len(source) != len(cartesian_points):
         for name, rows in (

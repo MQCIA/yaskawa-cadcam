@@ -275,6 +275,8 @@ def test_jbi_movc_and_per_point_ec():
     assert "///NPOS 6,6,6,0,0,0" in lines
     assert lines.index("ARCOF") == next(i for i, m in moves if m[1] == "C00004") + 1
     review = generate_jbi(pts, segs, PostprocessorConfig(profile="cartesian_review"))
+    with pytest.raises(ValueError, match="segment indices"):
+        generate_jbi(pts, [WeldSegment(4, 5, move_type="MOVC")], PostprocessorConfig())
     assert review.index("MOVL C00001") < review.index("ARCON") < review.index("MOVC C00002")
     joints = [[float(i), 0, 0, 0, -30, 0] for i in range(5)]
     pulse = generate_jbi(pts, segs, PostprocessorConfig(), joint_angles_deg=joints).splitlines()
